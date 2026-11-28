@@ -35,6 +35,7 @@ from .models import (
     PauseRequest,
     PresenceChanged,
     Press,
+    RequestVision,
     Role,
     SendSummary,
     SoundNow,
@@ -42,9 +43,15 @@ from .models import (
     SummaryDue,
     TestModeSwitch,
     Tick,
+    VisionResult,
+    VisionUnavailable,
 )
 
-MORNING_CUTOFF = time(12, 0)  # an inside unlock between night_end and noon ends the night
+MORNING_CUTOFF = time(12, 0)
+VERIFY_REPEAT = timedelta(seconds=70)  # a camera with an open verification isn't asked again
+VERIFY_KEEP = timedelta(minutes=5)
+HUMAN_VERIFY_WINDOW = timedelta(minutes=5)  # "Sound alarm now" after a human-verify request
+_LEVEL_RANK = {"none": 0, "info": 1, "suspicious": 2, "alarm": 3}  # an inside unlock between night_end and noon ends the night
 SUMMARY_MIN_GAP = timedelta(hours=20)
 
 _MODE_NAMES = {
@@ -98,6 +105,8 @@ class Engine:
         self.alarm_reason = ""
         self.alarm_source = ""
         self.last_summary_at: datetime | None = None
+        self.verifications: dict[str, dict[str, Any]] = {}  # request_id -> open Vision request
+        self.human_verify: tuple[datetime, str, str] | None = None  # at, source, label
 
         self._out: list[Command] = []
         self._now: datetime | None = None
@@ -381,6 +390,8 @@ class Engine:
     # ------------------------------------------------------------------ deadlines
 
     def _resolve_due(self, now: datetime) -> None:
+        if self.verifications:
+            self.verifications = {k: v for k, v in self.verifications.items() if now - v["at"] < VERIFY_KEEP}
         if self.arming_until and now >= self.arming_until and self.mode is Mode.ARMING:
             self.arming_until = None
             target = self.armed_mode or Mode.ARMED_AWAY
@@ -447,6 +458,12 @@ class Engine:
         if self.paused:
             self._log("detection", f"{label}: {ev.kind} (paused, ignored)", **self._det(ev, "paused"))
             return
+
+        if self.config.vision and not ev.verified and ev.role in (Role.VISITOR, Role.OFFLIMITS):
+            self._request_verification(ev)
+            return
+        if ev.note:
+            label = f"{label} ({ev.note})"
 
         if self.mode is Mode.ARMED_NIGHT:
             if ev.role in (Role.VISITOR, Role.OFFLIMITS):
@@ -564,6 +581,12 @@ class Engine:
             self._disarm(ev.who, ev.reason)
 
     def _on_Harmless(self, ev: Harmless) -> None:
+        if self.mode in ARMED_MODES and self.human_verify:
+            _, _, label = self.human_verify
+            self.human_verify = None
+            self._log("harmless", f"{ev.who or 'Someone'} checked {label}: harmless", who=ev.who)
+            self._notify("All clear", f"{ev.who or 'Someone'} checked {label}: harmless.", tag="luna-alarm-alert")
+            return
         if self.mode not in ALARM_MODES:
             self._log("response_ignored", f"'Harmless' from {ev.who or 'someone'} while {self.mode.value}")
             return
@@ -579,6 +602,13 @@ class Engine:
         self._notify("All clear", f"{who} marked it harmless. {_MODE_NAMES[target]} re-arms in {_mins(delay)}.", tag="luna-alarm-alert")
 
     def _on_SoundNow(self, ev: SoundNow) -> None:
+        hv = self.human_verify
+        if self.mode in ARMED_MODES and hv and ev.at - hv[0] <= HUMAN_VERIFY_WINDOW:
+            self.human_verify = None
+            self.alarm_reason, self.alarm_source = f"Confirmed by {ev.who or 'a user'}: person at {hv[2]}", hv[1]
+            self._log("sound_now", f"{ev.who or 'Someone'} confirmed the detection and sounded the alarm", who=ev.who)
+            self._trigger(ev.at, f"confirmed by {ev.who or 'user'}")
+            return
         if self.mode is Mode.PENDING:
             self._log("sound_now", f"{ev.who or 'Someone'} sounded the alarm", who=ev.who)
             self._trigger(ev.at, f"sounded by {ev.who or 'user'}")
@@ -648,3 +678,81 @@ class Engine:
             if not self.health_alerted:
                 self.health_alerted = True
                 self._notify("Self-check failed", f"Lost while armed: {failing}. Possible tampering. System stays armed.", Level.CRITICAL)
+
+    # ------------------------------------------------------------------ Luna Vision
+
+    def _request_verification(self, ev: Detection) -> None:
+        label = ev.label or ev.source
+        for rid, v in self.verifications.items():
+            if v["source"] == ev.source and not v["done"] and ev.at - v["at"] < VERIFY_REPEAT:
+                self._log("detection", f"{label}: {ev.kind} (already being verified)", **self._det(ev, "verifying", request_id=rid))
+                return
+        rid = f"{ev.source.split('.')[-1]}-{int(ev.at.timestamp())}"
+        self.verifications[rid] = {
+            "source": ev.source, "role": ev.role, "label": label, "kind": ev.kind, "dark": ev.dark,
+            "at": ev.at, "done": False, "level": None, "acted": False,
+        }
+        self._log("detection", f"{label}: {ev.kind} reported by eufy, asking Luna Vision", **self._det(ev, "verifying", request_id=rid))
+        self._out.append(RequestVision(request_id=rid, source=ev.source, label=label))
+
+    def _on_VisionResult(self, ev: VisionResult) -> None:
+        v = self.verifications.get(ev.request_id)
+        if v is None or v["done"]:
+            return
+        label = v["label"]
+        reasons = ", ".join(ev.reasons)
+        summary = ev.summary.split(": ", 1)[-1] if ev.summary else ""
+        previous = v["level"]
+        v["level"] = ev.level
+        if ev.final:
+            v["done"] = True
+        self._log(
+            "vision", f"{label} [{ev.stage or 'update'}] {ev.level}: {summary}" + (f" ({reasons})" if reasons else ""),
+            request_id=ev.request_id, level=ev.level, reasons=list(ev.reasons), stage=ev.stage, final=ev.final, source=v["source"],
+        )
+
+        if v["acted"]:
+            # already alerting on this event: keep people informed when it gets worse, and at the end
+            if self.mode in ALARM_MODES and (_LEVEL_RANK.get(ev.level, 0) > _LEVEL_RANK.get(previous or "none", 0) or ev.final):
+                text = f"{summary}" + (f" ({reasons})" if reasons else "")
+                self._notify("Update" if not ev.final else "Final verdict", f"{label}: {text}", source=v["source"], tag="luna-alarm-update")
+            return
+
+        if ev.level == "none":
+            if ev.final:
+                self._log("vision", f"{label}: eufy's person was not confirmed by Luna Vision", request_id=ev.request_id)
+            return
+        note = summary if not reasons else f"{summary}; {reasons}"
+        detection = Detection(
+            at=ev.at, source=v["source"], role=v["role"], kind=v["kind"], label=label, dark=v["dark"], verified=True, note=note,
+        )
+        if ev.level in ("suspicious", "alarm"):
+            v["acted"] = True
+            if self.mode in ARMED_MODES and not self.paused:
+                self._pending(ev.at, f"{label}: {summary}" + (f" ({reasons})" if reasons else ""), v["source"])
+            else:
+                self._on_Detection(detection)
+            return
+        # info: a confirmed person, nothing unusual -> the normal rules for this zone decide
+        v["acted"] = True
+        self._on_Detection(detection)
+
+    def _on_VisionUnavailable(self, ev: VisionUnavailable) -> None:
+        v = self.verifications.get(ev.request_id)
+        if v is None or v["done"] or v["acted"]:
+            return
+        v["done"] = True
+        label = v["label"]
+        self._log("vision", f"{label}: Luna Vision unavailable ({ev.reason or 'no answer'}), asking a person to check", request_id=ev.request_id, reason=ev.reason)
+        if self.mode not in ARMED_MODES or self.paused:
+            return
+        self.human_verify = (ev.at, v["source"], label)
+        self._notify(
+            "Please check",
+            f"eufy reports a person at {label}, and Luna Vision couldn't verify it ({ev.reason or 'no answer'}). "
+            "Look at the camera: 'Sound alarm now' if it's real, 'Harmless' if not.",
+            Level.CRITICAL,
+            actionable=True,
+            source=v["source"],
+            tag="luna-alarm-alert",
+        )

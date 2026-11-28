@@ -9,6 +9,7 @@ Topics (prefix defaults to luna_vision):
   <prefix>/camera/<camera_id>/snapshot  annotated JPEG of the last event (retained; HA image entity)
   <prefix>/recent                    the last events across all cameras + today's counts (retained)
   <prefix>/result/<request_id>       the answer to a request that carried a request_id
+  <prefix>/update/<request_id>       adaptive jobs: triage, live segments and the final verdict
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ class MqttBridge:
         payload.setdefault("client", "mqtt")
         self.on_request(payload)
 
-    def publish_event(self, event: dict[str, Any], request_id: str | None, snapshot: bytes | None = None) -> None:
+    def publish_event(self, event: dict[str, Any], request_ids: list[str], snapshot: bytes | None = None) -> None:
         if not (self.client and self.connected):
             return
         body = json.dumps(event)
@@ -101,16 +102,24 @@ class MqttBridge:
         self.client.publish(self._t("camera", cam, "last"), body, qos=1, retain=True)
         if snapshot and cam in self.s.cameras:
             self.client.publish(self._t("camera", cam, "snapshot"), snapshot, qos=1, retain=True)
-        if request_id:
-            self.client.publish(self._t("result", request_id), body, qos=1)
+        for rid in request_ids:
+            self.client.publish(self._t("result", rid), body, qos=1)
 
     def publish_recent(self, recent: dict[str, Any]) -> None:
         if self.client and self.connected:
             self.client.publish(self._t("recent"), json.dumps(recent), qos=1, retain=True)
 
-    def publish_failure(self, request_id: str | None, camera: str, error: str) -> None:
-        if self.client and self.connected and request_id:
-            self.client.publish(self._t("result", request_id), json.dumps({"error": error, "camera_id": camera}), qos=1)
+    def publish_failure(self, request_ids: list[str], camera: str, error: str) -> None:
+        if self.client and self.connected:
+            body = json.dumps({"error": error, "camera_id": camera, "final": True, "stage": "failed"})
+            for rid in request_ids:
+                self.client.publish(self._t("result", rid), body, qos=1)
+                self.client.publish(self._t("update", rid), body, qos=1)
+
+    def publish_update(self, update: dict[str, Any], request_ids: list[str]) -> None:
+        if self.client and self.connected:
+            for rid in request_ids:
+                self.client.publish(self._t("update", rid), json.dumps(update | {"request_id": rid}), qos=1)
 
     def _discovery(self) -> None:
         device = {"identifiers": ["luna_vision"], "name": "Luna Vision", "manufacturer": "Luna", "model": "Vision sidecar"}

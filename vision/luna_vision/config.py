@@ -36,8 +36,8 @@ class MqttSettings:
 class DetectorSettings:
     model: str = "yolo11n.pt"  # COCO detector used for tracking
     objects_model: str = "yoloe-11s-seg.pt"  # open-vocabulary model for key frames; "" disables
-    object_prompts: list[str] = field(default_factory=lambda: ["cardboard box", "package", "parcel", "bag", "tool", "ladder", "crowbar"])
-    object_labels: dict[str, str] = field(default_factory=lambda: {"cardboard box": "package", "parcel": "package", "crowbar": "tool"})
+    object_prompts: list[str] = field(default_factory=lambda: ["cardboard box", "package", "parcel", "bag", "tool", "ladder", "crowbar", "balaclava", "face mask"])
+    object_labels: dict[str, str] = field(default_factory=lambda: {"cardboard box": "package", "parcel": "package", "crowbar": "tool", "balaclava": "mask", "face mask": "mask"})
     classes: list[str] = field(default_factory=lambda: ["person", "bicycle", "car", "motorcycle", "bus", "truck", "bird", "cat", "dog", "backpack", "handbag", "suitcase"])
     confidence: float = 0.35
     imgsz: int = 640
@@ -52,6 +52,10 @@ class JobDefaults:
     open_timeout: float = 15.0  # battery cameras need a few seconds to wake
     stop_after_empty: float = 6.0  # end early when nothing has been tracked for this long
     max_queue: int = 10
+    # adaptive jobs (what Luna Alarm uses): a quick look first, then either one window or live updates
+    triage_seconds: float = 2.5
+    segment_seconds: float = 5.0  # update interval while something looks suspicious
+    max_duration: float = 60.0  # longest a suspicious event is followed
 
 
 @dataclass(slots=True)

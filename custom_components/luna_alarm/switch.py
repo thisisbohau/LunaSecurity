@@ -18,7 +18,9 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: LunaAlarmConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     rt = entry.runtime_data
-    async_add_entities([MasterSwitch(rt), TestModeSwitch(rt), FlagSwitch(rt, "auto_away"), FlagSwitch(rt, "auto_night")])
+    async_add_entities(
+        [MasterSwitch(rt), TestModeSwitch(rt), FlagSwitch(rt, "auto_away"), FlagSwitch(rt, "auto_night"), FlagSwitch(rt, "vision")]
+    )
 
 
 class MasterSwitch(LunaAlarmEntity, SwitchEntity):
@@ -65,7 +67,9 @@ class FlagSwitch(LunaAlarmEntity, SwitchEntity):
     def __init__(self, runtime, flag: str) -> None:
         super().__init__(runtime, flag)
         self._flag = flag
-        self._attr_icon = "mdi:home-export-outline" if flag == "auto_away" else "mdi:weather-night"
+        self._attr_icon = {"auto_away": "mdi:home-export-outline", "auto_night": "mdi:weather-night", "vision": "mdi:eye-check-outline"}[flag]
+        if flag == "vision":
+            self._attr_entity_category = None  # a main control, not a setting
 
     @property
     def is_on(self) -> bool:

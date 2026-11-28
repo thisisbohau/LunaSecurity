@@ -8,6 +8,7 @@ while testing.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, time, timedelta
 from typing import Any
@@ -34,6 +35,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_point_in_time,
     async_track_state_change_event,
     async_track_time_change,
@@ -81,6 +83,9 @@ from .const import (
     CONF_SIRENS,
     CONF_SUMMARY_TIME,
     CONF_TRIGGER_TIME,
+    CONF_VISION_PREFIX,
+    CONF_VISION_STATUS,
+    CONF_VISION_TIMEOUT,
     CONF_VISITOR,
     CONF_VISITOR_HITS,
     CONF_WAKE,
@@ -116,6 +121,7 @@ from .core.models import (
     PauseRequest,
     PresenceChanged,
     Press,
+    RequestVision,
     Role,
     SendSummary,
     SoundNow,
@@ -123,6 +129,8 @@ from .core.models import (
     SummaryDue,
     TestModeSwitch,
     Tick,
+    VisionResult,
+    VisionUnavailable,
 )
 from .core.models import (
     Event as CoreEvent,
@@ -166,6 +174,8 @@ class LunaAlarmRuntime:
         self._bad_since: datetime | None = None
         self._reported_ok = True
         self.failing: list[str] = []
+        self._vision_open: dict[str, CALLBACK_TYPE | None] = {}  # request_id -> timeout cancel
+        self._vision_seen: set[str] = set()
         self._roles: dict[str, Role] = {}
         for key, role in (
             (CONF_WAKE, Role.WAKE),
@@ -217,6 +227,7 @@ class LunaAlarmRuntime:
         flags = stored.get("flags", {})
         self.engine.config.auto_away = flags.get("auto_away", True)
         self.engine.config.auto_night = flags.get("auto_night", True)
+        self.engine.config.vision = flags.get("vision", True)
         self.journal = stored.get("journal", [])
         self.last_summary = stored.get("last_summary", {})
         self._prune_journal()
@@ -241,6 +252,7 @@ class LunaAlarmRuntime:
         self._unsubs.append(
             async_track_time_change(self.hass, self._on_summary_time, hour=st.hour, minute=st.minute, second=0)
         )
+        await self._subscribe_vision()
         self._journal("system", "Luna Alarm started", mode=self.engine.mode.value, test_mode=self.engine.test_mode)
         self.dispatch(Tick(at=dt_util.now()))
 
@@ -252,6 +264,10 @@ class LunaAlarmRuntime:
             self._deadline_unsub()
         if self._flash_task:
             self._flash_task.cancel()
+        for cancel in self._vision_open.values():
+            if cancel:
+                cancel()
+        self._vision_open.clear()
         await self._save()
 
     async def _save(self) -> None:
@@ -260,7 +276,11 @@ class LunaAlarmRuntime:
     def _data(self) -> dict[str, Any]:
         return {
             "engine": self.engine.snapshot(),
-            "flags": {"auto_away": self.engine.config.auto_away, "auto_night": self.engine.config.auto_night},
+            "flags": {
+                "auto_away": self.engine.config.auto_away,
+                "auto_night": self.engine.config.auto_night,
+                "vision": self.engine.config.vision,
+            },
             "journal": self.journal,
             "last_summary": self.last_summary,
         }
@@ -310,6 +330,8 @@ class LunaAlarmRuntime:
                 self._journal("simulated", f"Blocked output in test mode: {cmd.name}", output=cmd.name)
                 return
             self.hass.async_create_task(self._output(cmd))
+        elif isinstance(cmd, RequestVision):
+            self.hass.async_create_task(self._request_vision(cmd))
         elif isinstance(cmd, SendSummary):
             self.hass.async_create_task(self._send_summary(cmd.reason))
         elif isinstance(cmd, StateChanged):
@@ -418,6 +440,108 @@ class LunaAlarmRuntime:
         await self._notify(Notify(title=title, message=message, level=Level.NORMAL, tag="luna-alarm-summary"))
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id))
+
+    # ------------------------------------------------------------------ Luna Vision
+
+    def _mqtt_ready(self) -> bool:
+        return "mqtt" in self.hass.config.components
+
+    async def _subscribe_vision(self) -> None:
+        if not self._mqtt_ready():
+            self._journal("vision", "MQTT is not set up; camera detections will be checked by a person")
+            return
+        from homeassistant.components import mqtt
+
+        prefix = self.opts.get(CONF_VISION_PREFIX) or DEFAULTS[CONF_VISION_PREFIX]
+        try:
+            unsub = await mqtt.async_subscribe(self.hass, f"{prefix}/update/+", self._on_vision_message, qos=1)
+        except Exception as err:  # noqa: BLE001
+            self._journal("error", f"Could not subscribe to Luna Vision: {err}")
+            return
+        self._unsubs.append(unsub)
+
+    async def _request_vision(self, cmd: RequestVision) -> None:
+        rid = cmd.request_id
+        status_ent = self.opts.get(CONF_VISION_STATUS) or DEFAULTS[CONF_VISION_STATUS]
+        status = self.hass.states.get(status_ent)
+        if not self._mqtt_ready():
+            self.dispatch(VisionUnavailable(at=dt_util.now(), request_id=rid, reason="MQTT not set up"))
+            return
+        if status is None or status.state != STATE_ON:
+            self.dispatch(VisionUnavailable(at=dt_util.now(), request_id=rid, reason="Luna Vision offline"))
+            return
+        from homeassistant.components import mqtt
+
+        prefix = self.opts.get(CONF_VISION_PREFIX) or DEFAULTS[CONF_VISION_PREFIX]
+        payload = {
+            "match": self._serial_for(cmd.source) or self._label(cmd.source),
+            "mode": "adaptive",
+            "request_id": rid,
+            "client": "luna_alarm",
+            "context": {"alarm_mode": self.engine.mode.value, "test_mode": self.engine.test_mode, "source": cmd.source},
+        }
+        timeout = float(self.opts.get(CONF_VISION_TIMEOUT) or DEFAULTS[CONF_VISION_TIMEOUT])
+
+        @callback
+        def _timed_out(_now: datetime) -> None:
+            self._vision_open[rid] = None
+            if rid not in self._vision_seen:
+                self.dispatch(VisionUnavailable(at=dt_util.now(), request_id=rid, reason=f"no answer within {timeout:.0f} s"))
+
+        self._vision_open[rid] = async_call_later(self.hass, timeout, _timed_out)
+        try:
+            await mqtt.async_publish(self.hass, f"{prefix}/request", json.dumps(payload), qos=1)
+        except Exception as err:  # noqa: BLE001
+            self.dispatch(VisionUnavailable(at=dt_util.now(), request_id=rid, reason=f"request failed: {err}"))
+
+    @callback
+    def _on_vision_message(self, msg) -> None:
+        rid = msg.topic.rsplit("/", 1)[-1]
+        if rid not in self._vision_open:
+            return  # someone else's request
+        try:
+            data = json.loads(msg.payload)
+        except (TypeError, ValueError):
+            return
+        now = dt_util.now()
+        if data.get("error"):
+            self._vision_seen.add(rid)
+            self._close_vision(rid)
+            self.dispatch(VisionUnavailable(at=now, request_id=rid, reason=str(data["error"])[:120]))
+            return
+        self._vision_seen.add(rid)
+        verdict = data.get("verdict") or {}
+        final = bool(data.get("final"))
+        if final:
+            self._close_vision(rid)
+        self.dispatch(
+            VisionResult(
+                at=now,
+                request_id=rid,
+                level=str(verdict.get("level", "none")),
+                reasons=tuple(verdict.get("reasons") or ()),
+                summary=str(data.get("summary", "")),
+                final=final,
+                stage=str(data.get("stage", "")),
+            )
+        )
+
+    def _close_vision(self, rid: str) -> None:
+        cancel = self._vision_open.pop(rid, None)
+        if cancel:
+            cancel()
+        self._vision_seen.discard(rid)
+
+    def _serial_for(self, ent: str) -> str | None:
+        entry = er.async_get(self.hass).async_get(ent)
+        if not entry or not entry.device_id:
+            return None
+        device = dr.async_get(self.hass).async_get(entry.device_id)
+        if not device:
+            return None
+        if device.serial_number:
+            return device.serial_number
+        return next((ident for _domain, ident in device.identifiers), None)
 
     # ------------------------------------------------------------------ inputs
 

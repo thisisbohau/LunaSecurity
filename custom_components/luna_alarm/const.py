@@ -55,6 +55,9 @@ CONF_PAUSE_BUTTON = "pause_button"
 CONF_NIGHT_END = "night_end"
 CONF_SUMMARY_TIME = "summary_time"
 CONF_CAR_HITS = "car_hits"
+CONF_VISION_STATUS = "vision_status_entity"
+CONF_VISION_PREFIX = "vision_prefix"
+CONF_VISION_TIMEOUT = "vision_timeout"
 
 DEFAULTS: dict[str, object] = {
     CONF_INSIDE_ATTR: "",
@@ -80,6 +83,9 @@ DEFAULTS: dict[str, object] = {
     CONF_NIGHT_END: "06:30:00",
     CONF_SUMMARY_TIME: "09:00:00",
     CONF_CAR_HITS: 3,
+    CONF_VISION_STATUS: "binary_sensor.luna_vision_status",
+    CONF_VISION_PREFIX: "luna_vision",
+    CONF_VISION_TIMEOUT: 12,
 }
 
 ACTION_HARMLESS = "LUNA_ALARM_HARMLESS"

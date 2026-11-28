@@ -9,7 +9,6 @@ import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-
 from luna_vision.analysis import AnalysisConfig
 from luna_vision.config import (
     Camera,
@@ -45,6 +44,16 @@ class FakeDetector:
     def info(self):
         return {"tracker_model": "fake", "tracker_loaded": True, "objects_model": "fake", "objects_loaded": True,
                 "objects_error": None, "track_ms_avg": 1.0, "objects_ms_avg": 1.0}
+
+
+def _clip(path: Path, frames: int) -> str:
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 180))
+    for i in range(frames):
+        frame = np.full((180, 320, 3), 30, np.uint8)
+        cv2.rectangle(frame, (10 + (i % 40) * 7, 60), (30 + (i % 40) * 7, 150), (200, 200, 200), -1)
+        out.write(frame)
+    out.release()
+    return str(path)
 
 
 @pytest.fixture
@@ -138,3 +147,69 @@ def test_recent_summary_counts_today(client):
     assert r["humans_today"] == 1 and r["events_today"] == 1
     assert r["per_camera_today"]["Haustür"] == {"events": 1, "human": 1}
     assert r["events"][0]["summary"].startswith("Haustür")
+
+
+
+class PacingDetector(FakeDetector):
+    """Someone pacing back and forth at a window."""
+
+    def track(self, image):
+        self.n += 1
+        phase = self.n % 16
+        x = 0.05 + 0.02 * (phase if phase < 8 else 16 - phase)
+        return [TrackedBox(track_id=1, label="person", box=(x - 0.05, 0.4, x + 0.05, 0.8), conf=0.9)]
+
+    def objects(self, image):
+        return []
+
+
+def _adaptive_settings(tmp_path, frames):
+    clip = _clip(tmp_path / "long.avi", frames)
+    window = Zone("terrace window", [(0.0, 0.5), (0.3, 0.5), (0.3, 1.0), (0.0, 1.0)], "window")
+    return Settings(
+        cameras={"garden": Camera(id="garden", name="Garten", source=clip, zones=[window])},
+        mqtt=MqttSettings(), detector=DetectorSettings(),
+        jobs=JobDefaults(duration=15, fps=4, open_timeout=3, stop_after_empty=10, triage_seconds=2.5, segment_seconds=5, max_duration=20),
+        analysis=AnalysisConfig(min_track_seconds=0.0), data_dir=tmp_path / "data",
+    )
+
+
+def test_adaptive_suspicious_gives_live_updates(tmp_path):
+    settings = _adaptive_settings(tmp_path, 300)
+    app = create_app(settings, detector=PacingDetector())
+    updates = []
+    app.state.jobs.on_update.append(lambda u, j: updates.append(u))
+    with TestClient(app) as c:
+        r = c.post("/api/jobs?wait=true", json={"match": "garden", "mode": "adaptive", "request_id": "alarm-1", "client": "luna_alarm"}).json()
+    stages = [u["stage"] for u in updates]
+    assert stages[0] == "triage" and stages[-1] == "final", stages
+    assert "segment" in stages
+    assert updates[-1]["verdict"]["level"] in ("suspicious", "alarm")
+    assert "at a window" in updates[-1]["verdict"]["reasons"]
+    assert r["event"]["duration"] >= 19  # followed past the normal 15 s window
+
+
+def test_adaptive_harmless_gives_triage_and_final_only(tmp_path):
+    settings = _adaptive_settings(tmp_path, 300)
+    settings.cameras["garden"].zones = []
+    app = create_app(settings, detector=FakeDetector())
+    updates = []
+    app.state.jobs.on_update.append(lambda u, j: updates.append(u))
+    with TestClient(app) as c:
+        r = c.post("/api/jobs?wait=true", json={"camera": "garden", "mode": "adaptive", "request_id": "a2"}).json()
+    assert [u["stage"] for u in updates] == ["triage", "final"]
+    assert updates[-1]["verdict"]["level"] == "info"
+    assert r["event"]["duration"] <= 15.5
+
+
+def test_match_by_serial_and_joining_request_gets_answers(tmp_path, video):
+    settings = Settings(
+        cameras={"entry": Camera(id="entry", name="Haustür", source=video)},
+        mqtt=MqttSettings(), detector=DetectorSettings(), jobs=JobDefaults(duration=5, fps=50, open_timeout=3, stop_after_empty=10),
+        analysis=AnalysisConfig(min_track_seconds=0.0), data_dir=tmp_path / "d2",
+    )
+    with TestClient(create_app(settings, detector=FakeDetector())) as c:
+        assert c.post("/api/jobs", json={"match": "nope"}).status_code == 400
+        a = c.post("/api/jobs", json={"match": Path(video).name, "request_id": "r1"}).json()["job"]
+        b = c.post("/api/jobs", json={"camera": "entry", "request_id": "r2", "mode": "adaptive"}).json()["job"]
+        assert a["id"] == b["id"] and b["extra_request_ids"] == ["r2"] and b["mode"] == "adaptive"

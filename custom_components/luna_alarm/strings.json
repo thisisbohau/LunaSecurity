@@ -76,12 +76,14 @@
               "notify_services": "Notify services",
               "health_entities": "Extra entities to monitor",
               "battery_sensors": "Battery sensors",
-              "min_battery": "Minimum battery"
+              "min_battery": "Minimum battery",
+              "vision_status_entity": "Luna Vision status"
             },
             "data_description": {
               "notify_services": "One per phone, e.g. notify.mobile_app_my_iphone.",
               "health_entities": "Anything else that must be available to arm (e.g. eufy connectivity sensors).",
-              "battery_sensors": "Below the minimum counts as a self-check problem."
+              "battery_sensors": "Below the minimum counts as a self-check problem.",
+              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check."
             }
           }
         }
@@ -167,12 +169,14 @@
               "notify_services": "Notify services",
               "health_entities": "Extra entities to monitor",
               "battery_sensors": "Battery sensors",
-              "min_battery": "Minimum battery"
+              "min_battery": "Minimum battery",
+              "vision_status_entity": "Luna Vision status"
             },
             "data_description": {
               "notify_services": "One per phone, e.g. notify.mobile_app_my_iphone.",
               "health_entities": "Anything else that must be available to arm (e.g. eufy connectivity sensors).",
-              "battery_sensors": "Below the minimum counts as a self-check problem."
+              "battery_sensors": "Below the minimum counts as a self-check problem.",
+              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check."
             }
           },
           "timings": {
@@ -193,14 +197,16 @@
               "pause_arrival": "Pause after an arrival at night",
               "pause_button": "Pause from button / killswitch",
               "night_end": "Night watch ends at",
-              "summary_time": "Fallback summary time"
+              "summary_time": "Fallback summary time",
+              "vision_timeout": "Wait for Luna Vision"
             },
             "data_description": {
               "visitor_hits": "Within one wake window.",
               "car_hits": "Within 10 minutes.",
               "leave_delay": "Before away protection arms.",
               "night_end": "Also: an inside unlock after this time ends the night.",
-              "summary_time": "Sent here if no summary went out in the last 20 hours."
+              "summary_time": "Sent here if no summary went out in the last 20 hours.",
+              "vision_timeout": "Without a first verdict in this time, a person is asked to check."
             }
           }
         }
@@ -220,6 +226,9 @@
       },
       "auto_night": {
         "name": "Auto-arm night"
+      },
+      "vision": {
+        "name": "Vision verification"
       }
     },
     "binary_sensor": {

@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
+    async_fire_mqtt_message,
     async_fire_time_changed,
     async_mock_service,
 )
@@ -40,7 +41,7 @@ DATA = {
 }
 
 
-async def _setup(hass: HomeAssistant):
+async def _setup(hass: HomeAssistant, vision: bool = False):
     hass.states.async_set("person.alex", "home", {"friendly_name": "Alex"})
     for ent in (GARDEN, DOORBELL, ENTRY_CAM):
         hass.states.async_set(ent, "off")
@@ -59,6 +60,8 @@ async def _setup(hass: HomeAssistant):
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    if not vision:  # these tests cover the eufy-only rules
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.luna_alarm_vision_verification"}, blocking=True)
     return entry, calls
 
 
@@ -169,3 +172,61 @@ async def test_self_check_blocks_arming(hass: HomeAssistant, freezer):
     await hass.services.async_call("alarm_control_panel", "alarm_arm_away", {"entity_id": "alarm_control_panel.luna_alarm"}, blocking=True)
     assert _panel(hass).state == "disarmed"
     assert "Self-check failed" in calls["notify"][-1].data["message"]
+
+
+
+async def _arm_away(hass, freezer):
+    await hass.services.async_call("alarm_control_panel", "alarm_arm_away", {"entity_id": "alarm_control_panel.luna_alarm"}, blocking=True)
+    freezer.tick(timedelta(seconds=61))
+    await _advance(hass, 0)
+    assert _panel(hass).state == "armed_away"
+
+
+async def test_vision_verifies_over_mqtt(hass: HomeAssistant, freezer, mqtt_mock_entry):
+    import json
+
+    mqtt_mock = await mqtt_mock_entry()
+    hass.states.async_set("binary_sensor.luna_vision_status", "on")
+    entry, calls = await _setup(hass, vision=True)
+    await _arm_away(hass, freezer)
+
+    hass.states.async_set(GARDEN, "on")
+    await hass.async_block_till_done()
+    assert _panel(hass).state == "armed_away"  # eufy alone decides nothing
+    req = [c for c in mqtt_mock.async_publish.call_args_list if c.args[0] == "luna_vision/request"]
+    assert req, mqtt_mock.async_publish.call_args_list
+    payload = json.loads(req[-1].args[1])
+    assert payload["mode"] == "adaptive" and payload["client"] == "luna_alarm"
+    rid = payload["request_id"]
+
+    async_fire_mqtt_message(hass, f"luna_vision/update/{rid}", json.dumps({
+        "stage": "triage", "final": False, "summary": "Garten: Person went back and forth (8 s)",
+        "verdict": {"level": "suspicious", "reasons": ["went back and forth"]},
+    }))
+    await hass.async_block_till_done()
+    assert _panel(hass).state == "pending"
+    assert "went back and forth" in calls["notify"][-1].data["message"]
+
+
+async def test_vision_timeout_asks_a_person(hass: HomeAssistant, freezer, mqtt_mock_entry):
+    await mqtt_mock_entry()
+    hass.states.async_set("binary_sensor.luna_vision_status", "on")
+    entry, calls = await _setup(hass, vision=True)
+    await _arm_away(hass, freezer)
+    hass.states.async_set(GARDEN, "on")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=13))
+    await _advance(hass, 0)
+    assert _panel(hass).state == "armed_away"
+    note = calls["notify"][-1].data
+    assert "Please check" in note["title"] and "within 12 s" in note["message"]
+
+
+async def test_vision_offline_asks_a_person_immediately(hass: HomeAssistant, freezer, mqtt_mock_entry):
+    await mqtt_mock_entry()
+    hass.states.async_set("binary_sensor.luna_vision_status", "off")
+    entry, calls = await _setup(hass, vision=True)
+    await _arm_away(hass, freezer)
+    hass.states.async_set(GARDEN, "on")
+    await hass.async_block_till_done()
+    assert "Luna Vision offline" in calls["notify"][-1].data["message"]

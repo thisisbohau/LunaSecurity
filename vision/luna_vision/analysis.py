@@ -298,3 +298,59 @@ def summary_text(camera: str, people: list[TrackSummary], others: Counter | dict
     if others:
         extra = " Also: " + ", ".join(f"{n} {label}" for label, n in sorted(others.items())) + "."
     return f"{camera}: " + "; ".join(parts) + "." + extra
+
+
+# ----------------------------------------------------------------------- verdict
+
+SUSPICIOUS_ZONE_KINDS = {"window": "at a window", "fence": "at the fence"}
+TOOL_LABELS = {"tool", "ladder", "crowbar"}
+MASK_LABELS = {"mask", "balaclava", "face mask"}
+LEVELS = ("none", "info", "suspicious", "alarm")
+
+
+def assess(event: EventResult, zones: list[Zone], cfg: AnalysisConfig | None = None) -> dict:
+    """Grade how suspicious an event looks. Vision only grades; the alarm decides what to do.
+
+    none: no person. info: a person, nothing unusual. suspicious: something that deserves an
+    alert. alarm: several suspicious signs together.
+    """
+    cfg = cfg or AnalysisConfig()
+    if not event.is_human:
+        return {"level": "none", "score": 0, "reasons": []}
+    kinds = {z.name: z.kind for z in zones}
+    score, reasons = 0, []
+
+    def add(points: int, reason: str) -> None:
+        nonlocal score
+        if reason not in reasons:
+            score += points
+            reasons.append(reason)
+
+    for t in event.tracks:
+        if t.label != HUMAN:
+            continue
+        for zone in t.zones:
+            kind = kinds.get(zone, "area")
+            if kind in SUSPICIOUS_ZONE_KINDS:
+                add(2, SUSPICIOUS_ZONE_KINDS[kind])
+        tools = sorted(TOOL_LABELS & set(t.carrying))
+        if tools:
+            add(2, "carrying " + ", ".join(tools))
+        if "back_and_forth" in t.actions:
+            add(2, "went back and forth")
+        if "loitering" in t.actions:
+            add(2, "stayed a long time")
+        at_door = any(kinds.get(z) == "door" for z in t.zones)
+        if "stopped" in t.actions and not at_door:
+            add(1, "stopped outside the entry")
+        if t.placed and set(t.placed) <= {"package"}:
+            score -= 1  # a delivery explains the stop
+
+    if MASK_LABELS & set(event.objects):
+        add(1, "face possibly covered")
+    if event.humans >= 2:
+        add(1, f"{event.humans} people")
+
+    score = max(score, 0)
+    level = "info" if score <= 1 else "suspicious" if score <= 3 else "alarm"
+    return {"level": level, "score": score, "reasons": reasons}

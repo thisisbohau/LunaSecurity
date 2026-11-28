@@ -77,7 +77,22 @@ curl -X POST "http://<lxc-ip>:8090/api/jobs?wait=true" \
 ```
 
 A request for a camera that is already being analysed joins that job instead of starting a
-second one.
+second one, and gets the same answers.
+
+### Adaptive mode (what Luna Alarm uses)
+
+`{"match": "<camera serial>", "mode": "adaptive", "request_id": "..."}`:
+
+1. **Triage** after ~2.5 s of video: a first verdict on `luna_vision/update/<request_id>`.
+2. **Harmless** (`info`): it keeps watching to the normal 15 s and sends the final verdict.
+3. **Suspicious** (`suspicious` / `alarm`): it keeps the stream open for up to 60 s and sends
+   an update every 5 s with the movement so far, then the final verdict. A harmless event that
+   turns suspicious later (someone walks to a window) switches to live updates too.
+
+Verdicts: `none` (no person), `info`, `suspicious`, `alarm`, with `reasons` such as
+"at a window", "carrying tool", "went back and forth", "stayed a long time",
+"stopped outside the entry", "face possibly covered". A package left at the door counts
+in favour of a delivery. Vision only grades; what happens next is up to the client.
 
 | Endpoint | |
 |---|---|

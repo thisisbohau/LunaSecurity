@@ -84,7 +84,7 @@ function renderJob(job, queue) {
     if (!liveTimer) liveTimer = setInterval(() => { $("live-img").src = "/api/live.jpg?t=" + Date.now(); }, 700);
     const pct = Math.min(100, 100 * job.elapsed / job.duration);
     $("job").innerHTML = `<span><b>${esc(job.camera_name)}</b></span><span>${job.elapsed.toFixed(0)} / ${job.duration.toFixed(0)} s</span>
-      <span>${job.frames} frames</span><span>${job.people_now} ${job.people_now === 1 ? "person" : "people"} now</span><span>from ${esc(job.client)}</span>
+      <span>${job.frames} frames</span><span>${job.people_now} ${job.people_now === 1 ? "person" : "people"} now</span><span>from ${esc(job.client)}</span>${job.mode === "adaptive" ? `<span>${esc(job.stage || "triage pending")}${job.verdict ? " · <b>" + esc(job.verdict.level) + "</b>" : ""}</span>` : ""}
       <div class="progress" style="flex-basis:100%"><i style="width:${pct}%"></i></div>`;
   } else {
     currentJob = null;
@@ -97,8 +97,11 @@ function renderJob(job, queue) {
 }
 
 // ---------------------------------------------------------------- events
+const LEVEL_TEXT = { info: "harmless", suspicious: "suspicious", alarm: "alarm" };
 function chips(ev) {
   const out = [];
+  const v = ev.verdict;
+  if (v && v.level !== "none") out.push(`<span class="chip lvl-${esc(v.level)}" title="${esc((v.reasons || []).join(", "))}">${esc(LEVEL_TEXT[v.level] || v.level)}</span>`);
   if (ev.is_human) out.push(`<span class="chip human">${ev.humans} ${ev.humans === 1 ? "person" : "people"}</span>`);
   for (const [k, n] of Object.entries(ev.others || {})) out.push(`<span class="chip">${n} ${esc(k)}</span>`);
   for (const a of ev.actions || []) out.push(`<span class="chip">${esc(ACTION_TEXT[a] || a.replace(":", " "))}</span>`);

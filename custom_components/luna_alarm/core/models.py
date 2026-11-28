@@ -77,6 +77,7 @@ class Config:
     car_hits: int = 3  # car events within car_window -> escalated notification
     auto_away: bool = True
     auto_night: bool = True
+    vision: bool = True  # camera detections are verified by Luna Vision before they count
 
 
 # --------------------------------------------------------------------------- events
@@ -99,6 +100,8 @@ class Detection(Event):
     kind: str = "person"  # person, vehicle, open, ...
     label: str = ""  # friendly name for messages
     dark: bool = False  # sun below horizon (car watch)
+    verified: bool = False  # already confirmed by Luna Vision
+    note: str = ""  # Vision's summary, added to alert texts
 
 
 @dataclass(slots=True, kw_only=True)
@@ -180,6 +183,26 @@ class NightEnd(Event):
 
 
 @dataclass(slots=True, kw_only=True)
+class VisionResult(Event):
+    """A verdict from Luna Vision for one verification request (triage, live segment or final)."""
+
+    request_id: str
+    level: str  # none | info | suspicious | alarm
+    reasons: tuple[str, ...] = ()
+    summary: str = ""
+    final: bool = False
+    stage: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
+class VisionUnavailable(Event):
+    """Vision could not verify in time (offline, timeout or an error)."""
+
+    request_id: str
+    reason: str = ""
+
+
+@dataclass(slots=True, kw_only=True)
 class SummaryDue(Event):
     """Daily fallback: send a summary if none went out since the last one."""
 
@@ -223,6 +246,15 @@ class Log(Command):
 @dataclass(slots=True)
 class SendSummary(Command):
     reason: str
+
+
+@dataclass(slots=True)
+class RequestVision(Command):
+    """Ask Luna Vision to verify a camera detection."""
+
+    request_id: str
+    source: str  # the eufy entity that fired
+    label: str
 
 
 @dataclass(slots=True)

@@ -83,3 +83,41 @@ def test_summary_text_mentions_duration_and_zone():
     ev = build_event("Haustür", "t", 11, 44, [person(pts)], [], [DOOR])
     assert ev.summary.startswith("Haustür: Person stopped")
     assert "at door" in ev.summary
+
+
+# ----------------------------------------------------------------------- verdicts
+from luna_vision.analysis import assess  # noqa: E402
+
+WINDOW = Zone(name="terrace window", polygon=[(0.0, 0.5), (0.3, 0.5), (0.3, 1.0), (0.0, 1.0)], kind="window")
+
+
+def test_no_person_is_none():
+    ev = build_event("Garten", "t", 5, 20, [person(line((0.1, 0.5), (0.9, 0.5), 20), label="cat")], [], [])
+    assert assess(ev, [])["level"] == "none"
+
+
+def test_delivery_is_info():
+    pts = line((0.1, 0.8), (0.5, 0.8), 12) + [(0.5, 0.8)] * 12 + line((0.5, 0.8), (0.1, 0.8), 12)
+    placed = ObjectSighting(t=8.75, label="package", box=(0.52, 0.74, 0.58, 0.80), conf=0.7)
+    start = ObjectSighting(t=0.0, label="tool", box=(0.9, 0.1, 0.95, 0.15), conf=0.5)
+    ev = build_event("Haustür", "t", 9, 36, [person(pts)], [start, placed], [DOOR])
+    v = assess(ev, [DOOR])
+    assert v["level"] == "info", v
+
+
+def test_window_and_back_and_forth_is_alarm():
+    pts = []
+    for _ in range(3):
+        pts += line((0.05, 0.8), (0.25, 0.8), 10) + line((0.25, 0.8), (0.05, 0.8), 10)
+    ev = build_event("Garten", "t", 15, 60, [person(pts)], [], [WINDOW])
+    v = assess(ev, [WINDOW])
+    assert v["level"] == "alarm"
+    assert "at a window" in v["reasons"] and "went back and forth" in v["reasons"]
+
+
+def test_tool_in_hand_is_suspicious():
+    pts = line((0.1, 0.8), (0.9, 0.8), 30)
+    tool = ObjectSighting(t=2.0, label="tool", box=(0.33, 0.7, 0.36, 0.75), conf=0.6)
+    ev = build_event("Haustür", "t", 7.5, 30, [person(pts)], [tool], [])
+    v = assess(ev, [])
+    assert v["level"] == "suspicious", v

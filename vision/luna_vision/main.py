@@ -24,7 +24,7 @@ from .store import EventStore
 
 _LOGGER = logging.getLogger("luna_vision")
 STATIC = Path(__file__).parent / "static"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class JobRequest(BaseModel):
@@ -34,6 +34,9 @@ class JobRequest(BaseModel):
     fps: float | None = Field(default=None, gt=0, le=15)
     client: str = "api"
     request_id: str | None = None
+    match: str | None = None  # e.g. a camera serial; resolved against the camera sources
+    mode: str = "fixed"  # fixed | adaptive
+    context: dict[str, Any] | None = None
 
 
 class Hub:
@@ -77,7 +80,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             jobs.submit(**req.model_dump())
         except JobError as err:
             _LOGGER.warning("Rejected %s request: %s", req.client, err)
-            mqtt.publish_failure(req.request_id, req.camera or "adhoc", str(err))
+            mqtt.publish_failure([req.request_id] if req.request_id else [], req.camera or req.match or "adhoc", str(err))
 
     mqtt = MqttBridge(settings, handle_request)
     mqtt.on_connected = lambda: mqtt.publish_recent(recent_summary())
@@ -86,7 +89,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
     jobs.on_event.append(lambda ev, j: hub.publish("event", _event_card(ev)))
     def publish(ev: dict[str, Any], j: Job) -> None:
         path = store.snapshot_path(ev["id"]) if ev.get("id") else None
-        mqtt.publish_event(ev, j.request_id, path.read_bytes() if path else None)
+        mqtt.publish_event(ev, j.request_ids, path.read_bytes() if path else None)
         mqtt.publish_recent(recent_summary())
 
     def recent_summary() -> dict[str, Any]:
@@ -116,10 +119,12 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         }
 
     jobs.on_event.append(publish)
+    jobs.on_update.append(lambda u, j: mqtt.publish_update(u, j.request_ids))
+    jobs.on_update.append(lambda u, j: hub.publish("update", u))
 
     def job_failed(j: Job) -> None:
         if j.status == "failed":
-            mqtt.publish_failure(j.request_id, j.camera, j.error or "failed")
+            mqtt.publish_failure(j.request_ids, j.camera, j.error or "failed")
 
     jobs.on_job.append(job_failed)
     logbuf.listeners.append(lambda line: hub.publish("log", line))
@@ -313,6 +318,7 @@ def _event_card(ev: dict[str, Any], row: dict[str, Any] | None = None) -> dict[s
         "summary": ev.get("summary"),
         "duration": ev.get("duration"),
         "description": ev.get("description"),
+        "verdict": ev.get("verdict"),
         "client": row.get("client") if row else None,
         "has_snapshot": bool(row["snapshot"]) if row else True,
     }

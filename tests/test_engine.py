@@ -46,6 +46,7 @@ class Sim:
     """Drives an engine and collects everything it emits."""
 
     def __init__(self, test_mode: bool = False, **cfg) -> None:
+        cfg.setdefault("vision", False)  # the eufy-only rules; Vision has its own tests below
         self.engine = Engine(Config(**cfg), test_mode=test_mode)
         self.now = T0
         self.out: list = []
@@ -429,3 +430,140 @@ def test_no_alarm_when_disarmed(role):
     s.det("x", role)
     assert s.mode is Mode.DISARMED
     assert s.logs("detection")[-1].data["action"] == "not_armed"
+
+
+# ----------------------------------------------------------------------- Luna Vision verification
+
+from core.models import RequestVision, VisionResult, VisionUnavailable  # noqa: E402
+
+
+def _requests(s):
+    return [c for c in s.out if isinstance(c, RequestVision)]
+
+
+def vsim(**kw) -> Sim:
+    return Sim(vision=True, **kw)
+
+
+def test_eufy_detection_only_asks_vision():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    assert s.mode is Mode.ARMED_AWAY
+    assert len(_requests(s)) == 1
+
+
+def test_repeat_detection_while_verifying_asks_once():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    s.wait(seconds=10)
+    s.det("garden", Role.OFFLIMITS)
+    assert len(_requests(s)) == 1
+
+
+def test_vision_none_means_no_alert():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    rid = _requests(s)[0].request_id
+    s.send(VisionResult, request_id=rid, level="none", final=True)
+    assert s.mode is Mode.ARMED_AWAY
+    assert not s.notes(Level.CRITICAL)
+
+
+def test_confirmed_person_in_garden_is_pending_with_vision_summary():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    rid = _requests(s)[0].request_id
+    s.send(VisionResult, request_id=rid, level="info", summary="Garten: Person walked around (6 s)", stage="triage")
+    assert s.mode is Mode.PENDING
+    assert "walked around" in s.notes(Level.CRITICAL)[-1].message
+
+
+def test_confirmed_visitor_after_wake_is_only_info():
+    s = vsim()
+    s.arm_away()
+    s.det("doorbell", Role.WAKE)
+    s.det("entry", Role.VISITOR)
+    rid = _requests(s)[0].request_id
+    s.send(VisionResult, request_id=rid, level="info", summary="Haustür: Person walked through (5 s), left package", stage="triage")
+    assert s.mode is Mode.ARMED_AWAY
+    assert s.notes()[-1].title == "Visitor"
+
+
+def test_suspicious_visitor_is_pending_and_updates_only_when_worse():
+    s = vsim()
+    s.arm_away()
+    s.det("doorbell", Role.WAKE)
+    s.det("entry", Role.VISITOR)
+    rid = _requests(s)[0].request_id
+    s.send(VisionResult, request_id=rid, level="suspicious", reasons=("carrying tool",), summary="Haustür: Person stopped", stage="triage")
+    assert s.mode is Mode.PENDING
+    assert "carrying tool" in s.notes(Level.CRITICAL)[-1].message
+    n = len(s.notes())
+    s.send(VisionResult, request_id=rid, level="suspicious", reasons=("carrying tool",), summary="Haustür: Person stopped", stage="segment")
+    assert len(s.notes()) == n  # same level: no extra push
+    s.send(VisionResult, request_id=rid, level="alarm", reasons=("carrying tool", "at a window"), summary="Haustür: Person at window", stage="segment")
+    assert s.notes()[-1].title == "Update"
+    s.send(VisionResult, request_id=rid, level="alarm", summary="Haustür: final", final=True, stage="final")
+    assert s.notes()[-1].title == "Final verdict"
+
+
+def test_night_confirmed_person_is_pending():
+    s = _night_sim(vision=True)
+    s.arm_night()
+    s.det("entry", Role.VISITOR)
+    assert s.mode is Mode.ARMED_NIGHT
+    rid = _requests(s)[0].request_id
+    s.send(VisionResult, request_id=rid, level="info", summary="Haustür: Person walking", stage="triage")
+    assert s.mode is Mode.PENDING
+
+
+def test_vision_unavailable_asks_a_human_and_never_sounds_by_itself():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    rid = _requests(s)[0].request_id
+    s.send(VisionUnavailable, request_id=rid, reason="Vision offline")
+    assert s.mode is Mode.ARMED_AWAY
+    note = s.notes(Level.CRITICAL)[-1]
+    assert note.title == "Please check" and note.actionable
+    s.wait(minutes=5)
+    assert s.mode is Mode.ARMED_AWAY and "sirens_on" not in s.outputs()
+    # a late answer after the timeout changes nothing
+    s.send(VisionResult, request_id=rid, level="alarm", final=True)
+    assert s.mode is Mode.ARMED_AWAY
+
+
+def test_human_confirms_and_sounds_the_alarm():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    s.send(VisionUnavailable, request_id=_requests(s)[0].request_id, reason="timeout")
+    s.send(SoundNow, who="Alex")
+    assert s.mode is Mode.TRIGGERED
+    assert "sirens_on" in s.outputs()
+
+
+def test_human_says_harmless():
+    s = vsim()
+    s.arm_away()
+    s.det("garden", Role.OFFLIMITS)
+    s.send(VisionUnavailable, request_id=_requests(s)[0].request_id)
+    s.send(Harmless, who="Alex")
+    assert s.mode is Mode.ARMED_AWAY and s.engine.human_verify is None
+
+
+def test_window_contact_still_bypasses_vision():
+    s = vsim()
+    s.arm_away()
+    s.det("window", Role.CONTACT, kind="open")
+    assert s.mode is Mode.PENDING and not _requests(s)
+
+
+def test_detection_while_disarmed_does_not_ask_vision():
+    s = vsim()
+    s.det("garden", Role.OFFLIMITS)
+    assert not _requests(s)

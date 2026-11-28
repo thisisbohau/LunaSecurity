@@ -60,6 +60,8 @@ from .const import (
     CONF_SIRENS,
     CONF_SUMMARY_TIME,
     CONF_TRIGGER_TIME,
+    CONF_VISION_STATUS,
+    CONF_VISION_TIMEOUT,
     CONF_VISITOR,
     CONF_VISITOR_HITS,
     CONF_WAKE,
@@ -113,6 +115,7 @@ _NOTIFY = {
     CONF_NOTIFY: TextSelector(TextSelectorConfig(multiple=True)),
     CONF_HEALTH_EXTRA: _ents([]),
     CONF_BATTERIES: _ents(["sensor"]),
+    CONF_VISION_STATUS: _ents(["binary_sensor"], multiple=False),
     CONF_MIN_BATTERY: NumberSelector(NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="%", mode=NumberSelectorMode.BOX)),
 }
 _TIMINGS = {
@@ -129,6 +132,7 @@ _TIMINGS = {
     CONF_PAUSE_UNLOCK: _secs(3600),
     CONF_PAUSE_ARRIVAL: _secs(3600),
     CONF_PAUSE_BUTTON: _secs(3600),
+    CONF_VISION_TIMEOUT: _secs(60),
     CONF_NIGHT_END: TimeSelector(),
     CONF_SUMMARY_TIME: TimeSelector(),
 }

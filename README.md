@@ -39,6 +39,22 @@ Then:
 | Notify services | `notify.mobile_app_<phone>` per phone |
 | Battery sensors | The cameras' `sensor.*_battery` entities |
 
+## Verification by Luna Vision
+
+With **Vision verification** on (the default), a eufy person detection on a visitor-zone or
+off-limits camera only starts a check. Luna Alarm asks Luna Vision (over MQTT) to analyse that
+camera and acts on its verdict:
+
+| Vision says | What happens |
+|---|---|
+| `none` (no person) | Nothing; logged as "not confirmed" |
+| `info` (a person, nothing unusual) | The normal rules for that zone: garden or night → alert; entry after a wake → visitor notice |
+| `suspicious` / `alarm` | Alert with Vision's summary and reasons; live updates follow when it gets worse |
+| no answer within 12 s, or Vision offline | No automatic alarm. A critical "Please check" notification asks a person to look and choose *Sound alarm now* or *Harmless* |
+
+Window contacts, wake cameras and car watch are not routed through Vision. Turn
+`switch.luna_alarm_vision_verification` off to go back to eufy-only rules.
+
 ## Entities
 
 | Entity | Purpose |
@@ -47,6 +63,7 @@ Then:
 | `switch.luna_alarm_alarm_system` | Master switch (off = disabled, nothing arms) |
 | `switch.luna_alarm_test_mode` | Test mode (on after install) |
 | `switch.luna_alarm_auto_arm_away` / `…_night` | Automatic arming |
+| `switch.luna_alarm_vision_verification` | Detections verified by Luna Vision (on) or eufy-only rules (off) |
 | `binary_sensor.luna_alarm_self_check` | On = something monitored is missing; `failing` attribute |
 | `sensor.luna_alarm_last_event` | Newest journal line; last 25 in `recent` |
 | `sensor.luna_alarm_last_summary` | Time of the last summary; full details as attributes |
