@@ -130,3 +130,11 @@ def test_token_protects_posts(tmp_path, video):
     with TestClient(create_app(settings, detector=FakeDetector())) as c:
         assert c.post("/api/jobs", json={"camera": "entry"}).status_code == 401
         assert c.post("/api/jobs", json={"camera": "entry"}, headers={"X-Token": "secret"}).status_code == 200
+
+
+def test_recent_summary_counts_today(client):
+    client.post("/api/jobs?wait=true", json={"camera": "entry"})
+    r = client.get("/api/recent").json()
+    assert r["humans_today"] == 1 and r["events_today"] == 1
+    assert r["per_camera_today"]["Haustür"] == {"events": 1, "human": 1}
+    assert r["events"][0]["summary"].startswith("Haustür")

@@ -99,6 +99,11 @@ class EventStore:
         path = self.snapshots / ev["snapshot"]
         return path if path.exists() else None
 
+    def since(self, iso: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM events WHERE ts >= ? ORDER BY id DESC", (iso,)).fetchall()
+        return [self._row(r) for r in rows]
+
     def purge(self, days: int) -> int:
         cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
         with self._lock:

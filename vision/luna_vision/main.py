@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from .store import EventStore
 
 _LOGGER = logging.getLogger("luna_vision")
 STATIC = Path(__file__).parent / "static"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 class JobRequest(BaseModel):
@@ -79,10 +80,42 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             mqtt.publish_failure(req.request_id, req.camera or "adhoc", str(err))
 
     mqtt = MqttBridge(settings, handle_request)
+    mqtt.on_connected = lambda: mqtt.publish_recent(recent_summary())
 
     jobs.on_job.append(lambda j: hub.publish("job", j.public()))
     jobs.on_event.append(lambda ev, j: hub.publish("event", _event_card(ev)))
-    jobs.on_event.append(lambda ev, j: mqtt.publish_event(ev, j.request_id))
+    def publish(ev: dict[str, Any], j: Job) -> None:
+        path = store.snapshot_path(ev["id"]) if ev.get("id") else None
+        mqtt.publish_event(ev, j.request_id, path.read_bytes() if path else None)
+        mqtt.publish_recent(recent_summary())
+
+    def recent_summary() -> dict[str, Any]:
+        """Last 12 events plus today's counts per camera, for the HA dashboard."""
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        today = store.since(midnight.astimezone(UTC).isoformat())
+        per_cam: dict[str, dict[str, int]] = {}
+        for e in today:
+            c = per_cam.setdefault(e["camera"], {"events": 0, "human": 0})
+            c["events"] += 1
+            c["human"] += int(e["is_human"])
+        events = [
+            {
+                "id": e["id"], "ts": e["ts"], "camera": e["camera"], "is_human": e["is_human"],
+                "humans": e["data"].get("humans", 0), "duration": e["data"].get("duration"),
+                "summary": e["summary"], "actions": e["actions"], "objects": e["data"].get("objects", []),
+                "description": e["data"].get("description"),
+            }
+            for e in store.list(limit=12)
+        ]
+        return {
+            "humans_today": sum(c["human"] for c in per_cam.values()),
+            "events_today": len(today),
+            "per_camera_today": per_cam,
+            "events": events,
+            "updated": datetime.now(UTC).isoformat(),
+        }
+
+    jobs.on_event.append(publish)
 
     def job_failed(j: Job) -> None:
         if j.status == "failed":
@@ -216,6 +249,10 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         if not path:
             raise HTTPException(404, "No snapshot")
         return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/recent")
+    def recent() -> dict[str, Any]:
+        return recent_summary()
 
     @app.get("/api/logs")
     def logs(limit: int = 300) -> list[dict[str, Any]]:

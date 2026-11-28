@@ -6,6 +6,8 @@ Topics (prefix defaults to luna_vision):
   <prefix>/event                     every event (JSON)
   <prefix>/event/<camera_id>         events of one camera
   <prefix>/camera/<camera_id>/last   last event of a camera (retained; feeds the HA sensor)
+  <prefix>/camera/<camera_id>/snapshot  annotated JPEG of the last event (retained; HA image entity)
+  <prefix>/recent                    the last events across all cameras + today's counts (retained)
   <prefix>/result/<request_id>       the answer to a request that carried a request_id
 """
 
@@ -28,6 +30,7 @@ class MqttBridge:
         self.on_request = on_request
         self.connected = False
         self.client = None
+        self.on_connected: Callable[[], None] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -70,6 +73,8 @@ class MqttBridge:
         client.publish(self._t("status"), "online", qos=1, retain=True)
         if self.m.discovery:
             self._discovery()
+        if self.on_connected:
+            self.on_connected()
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties) -> None:
         self.connected = False
@@ -86,7 +91,7 @@ class MqttBridge:
         payload.setdefault("client", "mqtt")
         self.on_request(payload)
 
-    def publish_event(self, event: dict[str, Any], request_id: str | None) -> None:
+    def publish_event(self, event: dict[str, Any], request_id: str | None, snapshot: bytes | None = None) -> None:
         if not (self.client and self.connected):
             return
         body = json.dumps(event)
@@ -94,8 +99,14 @@ class MqttBridge:
         self.client.publish(self._t("event"), body, qos=1)
         self.client.publish(self._t("event", cam), body, qos=1)
         self.client.publish(self._t("camera", cam, "last"), body, qos=1, retain=True)
+        if snapshot and cam in self.s.cameras:
+            self.client.publish(self._t("camera", cam, "snapshot"), snapshot, qos=1, retain=True)
         if request_id:
             self.client.publish(self._t("result", request_id), body, qos=1)
+
+    def publish_recent(self, recent: dict[str, Any]) -> None:
+        if self.client and self.connected:
+            self.client.publish(self._t("recent"), json.dumps(recent), qos=1, retain=True)
 
     def publish_failure(self, request_id: str | None, camera: str, error: str) -> None:
         if self.client and self.connected and request_id:
@@ -111,7 +122,35 @@ class MqttBridge:
                         "payload_on": "online", "payload_off": "offline", "device_class": "connectivity", "device": device}),
             retain=True,
         )
+        recent = self._t("recent")
+        self.client.publish(
+            f"{dp}/sensor/luna_vision/recent/config",
+            json.dumps({
+                "name": "Recent events",
+                "unique_id": "luna_vision_recent",
+                "state_topic": recent,
+                "value_template": "{{ value_json.humans_today }}",
+                "unit_of_measurement": "people",
+                "json_attributes_topic": recent,
+                "icon": "mdi:account-eye-outline",
+                "device": device,
+                **avail,
+            }),
+            retain=True,
+        )
         for cam_id, cam in self.s.cameras.items():
+            self.client.publish(
+                f"{dp}/image/luna_vision/{cam_id}_snapshot/config",
+                json.dumps({
+                    "name": f"{cam.name} snapshot",
+                    "unique_id": f"luna_vision_{cam_id}_snapshot",
+                    "image_topic": self._t("camera", cam_id, "snapshot"),
+                    "content_type": "image/jpeg",
+                    "device": device,
+                    **avail,
+                }),
+                retain=True,
+            )
             topic = self._t("camera", cam_id, "last")
             self.client.publish(
                 f"{dp}/sensor/luna_vision/{cam_id}_last/config",
