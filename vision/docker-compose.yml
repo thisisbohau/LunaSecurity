@@ -13,6 +13,6 @@ services:
       - MQTT_PASSWORD=${MQTT_PASSWORD}
     # hard RAM cap so the service can never push the Proxmox host into swap
     mem_limit: 3g
-    # the iGPU, for the description model in part 2 (harmless to have now)
-    devices:
-      - /dev/dri:/dev/dri
+    # the iGPU, for the description model in part 2. Uncomment once /dev/dri is passed into the LXC.
+    # devices:
+    #   - /dev/dri:/dev/dri
