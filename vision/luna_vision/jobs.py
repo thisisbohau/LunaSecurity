@@ -20,6 +20,8 @@ from .config import Settings
 from .detector import Detector
 from .frames import SourceError, annotate, encode_jpeg, sample
 from .models import ObjectSighting, Observation, Track
+from .people import local_day
+from .recognition import CropBank
 from .store import EventStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,8 +74,9 @@ class Job:
 
 
 class JobManager:
-    def __init__(self, settings: Settings, detector: Detector, store: EventStore) -> None:
+    def __init__(self, settings: Settings, detector: Detector, store: EventStore, people=None) -> None:
         self.s = settings
+        self.people = people  # People, optional: names known people in finished events
         self.detector = detector
         self.store = store
         self.jobs: dict[str, Job] = {}
@@ -223,6 +226,8 @@ class JobManager:
         end = job.duration
         triaged = suspicious = False
         next_check = 0.0
+        rc = cfg.recognition
+        bank = CropBank(per_track=rc.crops_per_track, gap=rc.crop_gap, height=rc.crop_height)
 
         _LOGGER.info("Analysing %s (%s)", job.camera_name, job.mode)
         for frame in sample(
@@ -236,6 +241,8 @@ class JobManager:
             image = _shrink(frame.image)
             found = self.detector.track(image)
             people = [b for b in found if b.label == "person"]
+            for b in people:
+                bank.offer(b.track_id, t, frame.image, b.box, b.conf)  # full resolution for faces
             for b in found:
                 tracks.setdefault(b.track_id, Track(track_id=b.track_id, label=b.label)).obs.append(
                     Observation(t=t, box=b.box, conf=b.conf)
@@ -289,8 +296,15 @@ class JobManager:
             zones=zones,
             cfg=cfg.analysis,
         )
+        event_verdict = assess(result, zones, cfg.analysis)  # graded before naming: identity never changes it
+        crops: dict[int, list[bytes]] = {}
+        if self.people is not None:
+            try:
+                crops = self.people.identify(result, bank, local_day(result.started))
+            except Exception:  # noqa: BLE001 - recognition must never break an event
+                _LOGGER.exception("Recognition failed for job %s", job.id)
         event = result.as_dict()
-        event["verdict"] = assess(result, zones, cfg.analysis)
+        event["verdict"] = event_verdict
         event["camera_id"] = job.camera
         event["job_id"] = job.id
         event["mode"] = job.mode
@@ -301,6 +315,8 @@ class JobManager:
             drawn = drawn + [(s.box, s.label, OBJECT_COLOUR) for s in sightings if abs(s.t - bt) < 0.01]
             snapshot = encode_jpeg(annotate(bimg, drawn), quality=82)
         job.event_id = self.store.add(event, client=job.client, request_id=job.request_id, snapshot=snapshot)
+        if crops:
+            self.store.save_crops(job.event_id, crops)
         event["id"] = job.event_id
         job.summary = event["summary"]
         job.verdict = event["verdict"]

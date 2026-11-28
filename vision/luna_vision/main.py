@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,11 +21,13 @@ from .detector import Detector, UltralyticsDetector
 from .jobs import Job, JobError, JobManager, wait_for
 from .monitor import LogBuffer, ResourceMonitor
 from .mqtt import MqttBridge
+from .people import LabelError, People
+from .recognition import Recognizer
 from .store import EventStore
 
 _LOGGER = logging.getLogger("luna_vision")
 STATIC = Path(__file__).parent / "static"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 class JobRequest(BaseModel):
@@ -37,6 +40,15 @@ class JobRequest(BaseModel):
     match: str | None = None  # e.g. a camera serial; resolved against the camera sources
     mode: str = "fixed"  # fixed | adaptive
     context: dict[str, Any] | None = None
+
+
+class LabelRequest(BaseModel):
+    person_id: int | None = None
+    name: str | None = Field(default=None, max_length=40)  # a new or existing name; empty = not a known person
+
+
+class PersonUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
 
 
 class Hub:
@@ -59,7 +71,7 @@ def _put_nowait(q: asyncio.Queue, msg: dict) -> None:
         q.put_nowait(msg)
 
 
-def create_app(settings: Settings | None = None, detector: Detector | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, detector: Detector | None = None, recognizer=None) -> FastAPI:
     settings = settings or load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -71,7 +83,9 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
     hub = Hub()
     store = EventStore(settings.data_dir)
     det = detector or UltralyticsDetector(settings.detector)
-    jobs = JobManager(settings, det, store)
+    rec = recognizer or Recognizer(settings.recognition, settings.data_dir / "models")
+    people = People(store, rec)
+    jobs = JobManager(settings, det, store, people)
     monitor = ResourceMonitor()
 
     def handle_request(payload: dict[str, Any]) -> None:
@@ -133,7 +147,7 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         return {
             "version": VERSION,
             "resources": monitor.history[-1] if monitor.history else monitor.sample(),
-            "models": det.info(),
+            "models": det.info() | rec.info(),
             "mqtt": {"enabled": mqtt.enabled, "connected": mqtt.connected, "host": settings.mqtt.host},
             "current": jobs.current.public() if jobs.current else None,
             "queue": [j.public() for j in jobs.queued()],
@@ -161,6 +175,8 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
         mqtt.start()
         if hasattr(det, "warm_up"):
             asyncio.get_running_loop().run_in_executor(None, _safe_warm_up, det)
+        if hasattr(rec, "warm_up"):
+            asyncio.get_running_loop().run_in_executor(None, rec.warm_up)
         tasks = [asyncio.create_task(ticker()), asyncio.create_task(housekeeping())]
         yield
         for t in tasks:
@@ -255,6 +271,70 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             raise HTTPException(404, "No snapshot")
         return FileResponse(path, media_type="image/jpeg")
 
+    @app.get("/api/events/{event_id}/crops/{track_id}/{n}.jpg")
+    def crop(event_id: int, track_id: int, n: int) -> FileResponse:
+        paths = store.crop_paths(event_id, track_id)
+        if not 0 <= n < len(paths):
+            raise HTTPException(404, "No crop")
+        return FileResponse(paths[n], media_type="image/jpeg")
+
+    def after_people_change(event_id: int | None = None) -> None:
+        changed = people.rematch()
+        mqtt.publish_recent(recent_summary())
+        hub.publish("people", {"event_id": event_id, "rematched": changed})
+
+    @app.post("/api/events/{event_id}/tracks/{track_id}/label", dependencies=[Depends(require_token)])
+    async def label(event_id: int, track_id: int, req: LabelRequest) -> dict[str, Any]:
+        try:
+            out = await asyncio.to_thread(people.label, event_id, track_id, person_id=req.person_id, name=req.name)
+        except LabelError as err:
+            raise HTTPException(400, str(err)) from err
+        asyncio.get_running_loop().run_in_executor(None, after_people_change, event_id)
+        return out
+
+    @app.get("/api/people")
+    def list_people() -> list[dict[str, Any]]:
+        return store.people()
+
+    @app.patch("/api/people/{person_id}", dependencies=[Depends(require_token)])
+    def rename_person(person_id: int, req: PersonUpdate) -> dict[str, Any]:
+        if not store.person(person_id):
+            raise HTTPException(404, "No such person")
+        other = store.person_by_name(req.name)
+        if other and other["id"] != person_id:
+            raise HTTPException(409, "That name is taken")
+        store.rename_person(person_id, req.name)
+        _rename_in_events(store, person_id)
+        threading.Thread(target=after_people_change, daemon=True).start()
+        return store.person(person_id)
+
+    @app.delete("/api/people/{person_id}", dependencies=[Depends(require_token)])
+    async def delete_person(person_id: int) -> dict[str, bool]:
+        if not store.person(person_id):
+            raise HTTPException(404, "No such person")
+        store.delete_person(person_id)
+        _LOGGER.info("Deleted person %s and all their samples", person_id)
+        asyncio.get_running_loop().run_in_executor(None, after_people_change, None)
+        return {"deleted": True}
+
+    @app.get("/api/people/{person_id}/samples")
+    def person_samples(person_id: int) -> list[dict[str, Any]]:
+        return store.samples(person_id)
+
+    @app.get("/api/samples/{sample_id}.jpg")
+    def sample_image(sample_id: int) -> FileResponse:
+        path = store.sample_image(sample_id)
+        if not path:
+            raise HTTPException(404, "No image")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.delete("/api/samples/{sample_id}", dependencies=[Depends(require_token)])
+    async def delete_sample(sample_id: int) -> dict[str, bool]:
+        if not store.delete_sample(sample_id):
+            raise HTTPException(404, "No such sample")
+        asyncio.get_running_loop().run_in_executor(None, after_people_change, None)
+        return {"deleted": True}
+
     @app.get("/api/recent")
     def recent() -> dict[str, Any]:
         return recent_summary()
@@ -291,6 +371,24 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
     return app
 
 
+def _rename_in_events(store: EventStore, person_id: int) -> None:
+    """Labelled tracks carry the name; keep them in step after a rename."""
+    from .analysis import resummarize
+
+    person = store.person(person_id)
+    tracks = {(s["event_id"], s["track_id"]) for s in store.samples(person_id) if s["event_id"]}
+    for event_id in {e for e, _ in tracks}:
+        ev = store.get(event_id)
+        if not ev:
+            continue
+        data = ev["data"]
+        for t in data.get("tracks", []):
+            if (event_id, t["track_id"]) in tracks:
+                t["identity"] = person["name"]
+        data["summary"] = resummarize(data)
+        store.replace_data(event_id, data)
+
+
 def _safe_warm_up(det) -> None:
     try:
         det.warm_up()
@@ -319,6 +417,7 @@ def _event_card(ev: dict[str, Any], row: dict[str, Any] | None = None) -> dict[s
         "duration": ev.get("duration"),
         "description": ev.get("description"),
         "verdict": ev.get("verdict"),
+        "names": [t["identity"] for t in ev.get("tracks") or [] if t.get("identity")],
         "client": row.get("client") if row else None,
         "has_snapshot": bool(row["snapshot"]) if row else True,
     }

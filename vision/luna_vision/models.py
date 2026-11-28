@@ -69,6 +69,7 @@ class TrackSummary:
     placed: list[str]
     identity: str | None = None
     identity_score: float | None = None
+    identity_source: str | None = None  # face | body | label
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)

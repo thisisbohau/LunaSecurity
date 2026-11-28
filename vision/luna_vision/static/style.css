@@ -19,11 +19,11 @@ h2 { font-size: 13px; margin: 0; font-weight: 600; letter-spacing: .04em; text-t
 .pill.ok { color: var(--ok); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); }
 
 main { display: grid; gap: 16px; padding: 16px 22px 28px; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  grid-template-areas: "now resources" "events events" "logs logs"; }
-@media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-areas: "now" "resources" "events" "logs"; padding: 12px; } }
+  grid-template-areas: "now resources" "events events" "people people" "logs logs"; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-areas: "now" "resources" "events" "people" "logs"; padding: 12px; } }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; backdrop-filter: blur(12px); min-width: 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.now { grid-area: now; } .resources { grid-area: resources; } .events { grid-area: events; } .logs { grid-area: logs; }
+.now { grid-area: now; } .resources { grid-area: resources; } .events { grid-area: events; } .people { grid-area: people; } .logs { grid-area: logs; }
 
 select, input, button { font: inherit; color: var(--text); background: rgba(255,255,255,0.06); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; }
 input[type=number] { width: 64px; }
@@ -83,3 +83,29 @@ th { color: var(--muted); font-weight: 500; }
 .chip.lvl-info { color: var(--ok); }
 .chip.lvl-suspicious { background: rgba(242,184,75,0.16); color: var(--warn); }
 .chip.lvl-alarm { background: rgba(255,93,93,0.18); color: var(--bad); }
+
+.chip.name { background: rgba(106,168,255,0.16); color: var(--blue); }
+
+/* person tracks in the event dialog */
+.persons { display: grid; gap: 10px; margin: 10px 0 14px; }
+.person { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,0.15); }
+.crops { display: flex; gap: 6px; }
+.crops img, .samples img { width: 64px; height: 110px; object-fit: cover; border-radius: 7px; margin: 0; background: #08090b; }
+.person .who { font-weight: 600; margin-bottom: 6px; }
+.person .who small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.label-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.label-form input { width: 140px; }
+button.quiet { background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+button.danger { background: transparent; color: var(--bad); border: 1px solid rgba(255,93,93,0.4); font-weight: 500; }
+
+.people-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.people-list .empty { color: var(--muted); grid-column: 1 / -1; }
+.pcard { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,0.15); }
+.pcard > img, .pcard > .ph { width: 56px; height: 56px; object-fit: cover; border-radius: 50%; background: #08090b; margin: 0; }
+.pcard .name { font-weight: 600; }
+.pcard .actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.pcard .actions button { padding: 3px 8px; font-size: 12px; }
+.samples { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+.samples figure { margin: 0; position: relative; }
+.samples figcaption { font-size: 10px; color: var(--muted); text-align: center; }
+.samples button { position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 12px; line-height: 18px; }

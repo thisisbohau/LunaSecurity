@@ -103,6 +103,25 @@ in favour of a delivery. Vision only grades; what happens next is up to the clie
 | `GET /api/events/{id}/snapshot.jpg` | annotated best frame |
 | `GET /api/stream` | server-sent events: status, job, event, log |
 
+## Recognising people
+
+Open an event in the frontend: every person has up to three crops from the full-resolution
+stream. Pick a name (or type a new one) and press **Label**. Luna Vision then stores a face
+signature (OpenCV YuNet + SFace, Apache-2.0) and a clothing signature for that person, and
+names them in later events: `Haustür: David walked through (6 s)`. Without a visible face it
+can still say `probably David` when the clothes match a sample from **the same day**.
+
+- Wrong name? Open the event and press **Correct** with the right name, or **Not a known
+  person**. The samples taken from that event are replaced or removed.
+- The **People** card lists everyone with their samples; single samples, or a whole person,
+  can be deleted there. Recent events (48 h) are re-matched after every change.
+- Only labelled people are stored. Faces of unknown people are compared and forgotten; the
+  crops stay with the event and are purged with it (`retention_days`).
+- Recognition never changes the verdict. A known face can not disarm or soften an alarm.
+- Only label members of the household who agreed to it.
+
+The face models (about 39 MB) are downloaded to `/data/models` on first start.
+
 ## Zones
 
 Zones are polygons in normalised coordinates (0–1, origin top left), drawn on the camera's

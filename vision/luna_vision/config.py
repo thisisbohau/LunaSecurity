@@ -11,6 +11,7 @@ import yaml
 
 from .analysis import AnalysisConfig
 from .models import Zone
+from .recognition import RecognitionSettings
 
 
 @dataclass(slots=True)
@@ -65,6 +66,7 @@ class Settings:
     detector: DetectorSettings
     jobs: JobDefaults
     analysis: AnalysisConfig
+    recognition: RecognitionSettings = field(default_factory=RecognitionSettings)
     data_dir: Path = Path("/data")
     retention_days: int = 14
     api_token: str = ""  # optional; required for POST requests when set
@@ -96,6 +98,7 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         detector=detector,
         jobs=jobs,
         analysis=analysis,
+        recognition=RecognitionSettings(**(raw.get("recognition") or {})),
         data_dir=Path(raw.get("data_dir", os.environ.get("LUNA_VISION_DATA", "/data"))),
         retention_days=int(raw.get("retention_days", 14)),
         api_token=str(raw.get("api_token", os.environ.get("LUNA_VISION_TOKEN", ""))),

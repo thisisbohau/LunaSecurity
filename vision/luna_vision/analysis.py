@@ -281,7 +281,10 @@ def summary_text(camera: str, people: list[TrackSummary], others: Counter | dict
         return f"{camera}: nothing relevant."
     parts = []
     for i, p in enumerate(sorted(people, key=lambda s: s.first_seen)):
-        who = p.identity or ("Person" if len(people) == 1 else f"Person {i + 1}")
+        if p.identity:
+            who = f"probably {p.identity}" if p.identity_source == "body" else p.identity
+        else:
+            who = "Person" if len(people) == 1 else f"Person {i + 1}"
         verbs = [_ACTION_TEXT[a] for a in p.actions if a in _ACTION_TEXT]
         text = f"{who} {' and '.join(verbs) or 'was seen'} ({p.duration:.0f} s"
         if p.longest_stop >= 1:
@@ -298,6 +301,13 @@ def summary_text(camera: str, people: list[TrackSummary], others: Counter | dict
     if others:
         extra = " Also: " + ", ".join(f"{n} {label}" for label, n in sorted(others.items())) + "."
     return f"{camera}: " + "; ".join(parts) + "." + extra
+
+
+def resummarize(event: dict) -> str:
+    """Rebuild the summary of a stored event, e.g. after a person was labelled."""
+    tracks = [TrackSummary(**t) for t in event.get("tracks", [])]
+    people = [t for t in tracks if t.label == HUMAN]
+    return summary_text(event["camera"], people, event.get("others") or {})
 
 
 # ----------------------------------------------------------------------- verdict

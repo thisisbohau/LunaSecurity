@@ -48,3 +48,11 @@ analysis:
 
 retention_days: 14
 # api_token: set one to protect POST requests on the LAN
+
+# Person recognition. Faces (YuNet + SFace, downloaded to /data/models on first start) and,
+# for the same day only, clothing colours. Only people you label in the frontend are stored.
+# Recognition only names people; it never changes a verdict or the alarm.
+recognition:
+  enabled: true
+  face_threshold: 0.42
+  body_threshold: 0.88

@@ -36,6 +36,7 @@ function renderStatus(s) {
 
   $("models").innerHTML = [
     ["Tracker", `${m.tracker_model}${m.track_ms_avg != null ? ` · ${m.track_ms_avg} ms/frame` : ""}`],
+    ["Faces", m.recognition === false ? "off" : m.faces_error ? "unavailable" : m.faces_loaded ? `YuNet + SFace${m.face_ms_avg != null ? ` · ${m.face_ms_avg} ms` : ""}` : "loads on first use"],
     ["Objects", m.objects_model ? `${m.objects_model}${m.objects_ms_avg != null ? ` · ${m.objects_ms_avg} ms` : ""}` : "off"],
     ...(m.objects_error ? [["Object error", m.objects_error]] : []),
     ["Uptime", dur(r.uptime_s)],
@@ -102,6 +103,7 @@ function chips(ev) {
   const out = [];
   const v = ev.verdict;
   if (v && v.level !== "none") out.push(`<span class="chip lvl-${esc(v.level)}" title="${esc((v.reasons || []).join(", "))}">${esc(LEVEL_TEXT[v.level] || v.level)}</span>`);
+  for (const n of ev.names || []) out.push(`<span class="chip name">${esc(n)}</span>`);
   if (ev.is_human) out.push(`<span class="chip human">${ev.humans} ${ev.humans === 1 ? "person" : "people"}</span>`);
   for (const [k, n] of Object.entries(ev.others || {})) out.push(`<span class="chip">${n} ${esc(k)}</span>`);
   for (const a of ev.actions || []) out.push(`<span class="chip">${esc(ACTION_TEXT[a] || a.replace(":", " "))}</span>`);
@@ -135,17 +137,102 @@ async function loadEvents(reset) {
   $("more").style.display = list.length < 30 ? "none" : "";
 }
 
+const SOURCE_TEXT = { face: "face", body: "same clothes today", label: "labelled", rejected: "marked unknown" };
+
+function personBlock(eventId, t) {
+  const crops = [0, 1, 2].map((n) => `<img src="/api/events/${eventId}/crops/${t.track_id}/${n}.jpg" alt="" onerror="this.remove()">`).join("");
+  const who = t.identity ? esc(t.identity) : "Unknown person";
+  const src = t.identity_source ? `<small>${esc(SOURCE_TEXT[t.identity_source] || t.identity_source)}${t.identity_score != null && t.identity_source !== "label" ? " · " + Number(t.identity_score).toFixed(2) : ""}</small>` : "";
+  const options = people.map((p) => `<option value="${p.id}" ${p.name === t.identity ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  return `<div class="person" data-track="${t.track_id}">
+    <div class="crops">${crops}</div>
+    <div><div class="who">#${t.track_id} · ${who}${src}</div>
+      <form class="label-form">
+        <select name="pid"><option value="">Choose…</option>${options}<option value="new">New name…</option></select>
+        <input name="name" placeholder="Name" maxlength="40" hidden>
+        <button type="submit">${t.identity ? "Correct" : "Label"}</button>
+        <button type="button" class="quiet" data-unknown>Not a known person</button>
+      </form>
+      <div class="muted msg"></div></div></div>`;
+}
+
+async function sendLabel(eventId, trackId, body, box) {
+  box.querySelector(".msg").textContent = "Saving…";
+  const res = await fetch(`/api/events/${eventId}/tracks/${trackId}/label`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json();
+  if (!res.ok) { box.querySelector(".msg").textContent = out.detail || "Failed"; return; }
+  await loadPeople();
+  await openEvent(eventId);
+  loadEvents(true);
+}
+
 async function openEvent(id) {
   const ev = await (await fetch(`/api/events/${id}`)).json();
   const d = ev.data;
+  if (!people.length) await loadPeople();
+  const persons = (d.tracks || []).filter((t) => t.label === "person");
   const rows = (d.tracks || []).map((t) => `<tr><td>#${t.track_id} ${esc(t.label)}</td><td>${t.duration} s</td><td>${t.longest_stop} s</td>
     <td>${esc(Object.keys(t.zones || {}).join(", "))}</td><td>${esc((t.actions || []).join(", "))}</td></tr>`).join("");
   $("detail-body").innerHTML = `<h2>${esc(d.camera)} · ${time(d.started)}</h2>
     ${ev.snapshot ? `<img src="/api/events/${id}/snapshot.jpg" alt="">` : ""}
     <p>${esc(d.summary)}</p>${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}
+    ${persons.length ? `<h2>People in this event</h2><div class="persons">${persons.map((t) => personBlock(id, t)).join("")}</div>` : ""}
     <table><thead><tr><th>Track</th><th>In view</th><th>Longest stop</th><th>Zones</th><th>Actions</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No tracks</td></tr>`}</tbody></table>
     <p class="muted">${d.frames} frames · ${d.duration} s · ${esc(ev.client || "")}${(d.objects || []).length ? " · objects: " + esc(d.objects.join(", ")) : ""}</p>`;
-  $("detail").showModal();
+  for (const box of $("detail-body").querySelectorAll(".person")) {
+    const trackId = Number(box.dataset.track), form = box.querySelector("form");
+    form.pid.onchange = () => { form.name.hidden = form.pid.value !== "new"; if (!form.name.hidden) form.name.focus(); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (form.pid.value === "new") { if (form.name.value.trim()) sendLabel(id, trackId, { name: form.name.value.trim() }, box); }
+      else if (form.pid.value) sendLabel(id, trackId, { person_id: Number(form.pid.value) }, box);
+    };
+    box.querySelector("[data-unknown]").onclick = () => sendLabel(id, trackId, {}, box);
+  }
+  if (!$("detail").open) $("detail").showModal();
+}
+
+// ---------------------------------------------------------------- people
+let people = [];
+async function loadPeople() {
+  people = await (await fetch("/api/people")).json();
+  const ul = $("people");
+  if (!people.length) { ul.innerHTML = `<li class="empty">Nobody known yet. Open an event with a person and give them a name.</li>`; return; }
+  ul.innerHTML = people.map((p) => `<li class="pcard" data-id="${p.id}">
+    ${p.cover ? `<img src="/api/samples/${p.cover}.jpg" alt="">` : `<div class="ph"></div>`}
+    <div><div class="name">${esc(p.name)}</div>
+      <div class="muted">${p.faces} face ${p.faces === 1 ? "sample" : "samples"} · ${p.bodies} clothing${p.last_sample ? " · last " + time(p.last_sample) : ""}</div>
+      <div class="actions"><button class="quiet" data-act="samples">Samples</button><button class="quiet" data-act="rename">Rename</button><button class="danger" data-act="delete">Delete</button></div></div>
+    <div class="samples" hidden></div></li>`).join("");
+  for (const li of ul.children) {
+    const pid = Number(li.dataset.id), p = people.find((x) => x.id === pid);
+    li.querySelector("[data-act=samples]").onclick = () => toggleSamples(li, pid);
+    li.querySelector("[data-act=rename]").onclick = async () => {
+      const name = prompt("New name", p.name);
+      if (!name || name === p.name) return;
+      const res = await fetch(`/api/people/${pid}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!res.ok) alertInline((await res.json()).detail || "Rename failed");
+      loadPeople(); loadEvents(true);
+    };
+    li.querySelector("[data-act=delete]").onclick = async () => {
+      if (!confirm(`Delete ${p.name} and all their samples? Events keep their history.`)) return;
+      await fetch(`/api/people/${pid}`, { method: "DELETE" });
+      loadPeople(); loadEvents(true);
+    };
+  }
+}
+
+async function toggleSamples(li, pid) {
+  const box = li.querySelector(".samples");
+  if (!box.hidden) { box.hidden = true; return; }
+  const list = await (await fetch(`/api/people/${pid}/samples`)).json();
+  box.innerHTML = list.length ? list.map((s) => `<figure>${s.image ? `<img src="/api/samples/${s.id}.jpg" alt="">` : ""}<figcaption>${s.kind === "face" ? "face" : "clothes " + esc(s.day.slice(5))}</figcaption><button class="danger" data-sid="${s.id}" title="Remove this sample">×</button></figure>`).join("") : `<span class="muted">No samples.</span>`;
+  for (const b of box.querySelectorAll("[data-sid]")) b.onclick = async () => {
+    await fetch(`/api/samples/${b.dataset.sid}`, { method: "DELETE" });
+    b.closest("figure").remove();
+    loadPeople();
+  };
+  box.hidden = false;
 }
 
 // ---------------------------------------------------------------- logs
@@ -178,6 +265,7 @@ function connect() {
     }
     else if (msg.type === "event" && matchesFilter(msg.data)) $("events").prepend(eventItem(msg.data, true));
     else if (msg.type === "log") logLine(msg.data);
+    else if (msg.type === "people" && msg.data.rematched) loadEvents(true);
   };
   es.onerror = () => { $("live-dot").classList.remove("on"); };
 }
@@ -199,5 +287,6 @@ fetch("/api/resources/history").then((r) => r.json()).then((h) => {
   for (const r of h) history.push({ cpu: r.cpu, ram: 100 * r.ram_used_mb / r.ram_total_mb, gpu: r.gpu ? r.gpu.busy : null });
 });
 loadEvents(true);
+loadPeople();
 loadLogs();
 connect();
