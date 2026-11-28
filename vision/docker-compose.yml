@@ -1,0 +1,18 @@
+services:
+  luna-vision:
+    build: .
+    container_name: luna-vision
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./config:/config
+      - ./data:/data
+    environment:
+      - TZ=Europe/Vienna
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+    # hard RAM cap so the service can never push the Proxmox host into swap
+    mem_limit: 3g
+    # the iGPU, for the description model in part 2 (harmless to have now)
+    devices:
+      - /dev/dri:/dev/dri

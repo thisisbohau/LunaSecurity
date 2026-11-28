@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luna Vision</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%23ff8a3d%22/%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="live-dot"></span><h1>Luna Vision</h1><span class="muted" id="version"></span></div>
+  <div class="pills" id="pills"></div>
+</header>
+
+<main>
+  <section class="card now">
+    <div class="card-head">
+      <h2>Now</h2>
+      <form id="run" class="run">
+        <select id="run-camera" aria-label="Camera"></select>
+        <input id="run-duration" type="number" min="3" max="120" value="15" aria-label="Seconds"> s
+        <button type="submit">Analyse</button>
+      </form>
+    </div>
+    <div class="live">
+      <img id="live-img" alt="">
+      <div class="live-empty" id="live-empty">Idle. Waiting for a request.</div>
+    </div>
+    <div id="job" class="job"></div>
+    <div id="queue" class="queue"></div>
+  </section>
+
+  <section class="card resources">
+    <h2>Resources</h2>
+    <div id="bars"></div>
+    <canvas id="spark" height="70" aria-label="CPU and RAM over the last five minutes"></canvas>
+    <div class="legend"><span class="sw cpu"></span>CPU <span class="sw ram"></span>RAM <span class="sw gpu"></span>GPU</div>
+    <dl id="models" class="kv"></dl>
+  </section>
+
+  <section class="card events">
+    <div class="card-head">
+      <h2>Events</h2>
+      <div class="filters">
+        <select id="f-camera" aria-label="Camera filter"><option value="">All cameras</option></select>
+        <select id="f-human" aria-label="Kind filter"><option value="">All</option><option value="true">Human</option><option value="false">Not human</option></select>
+      </div>
+    </div>
+    <ul id="events" class="event-list"></ul>
+    <button id="more" class="ghost">Load older</button>
+  </section>
+
+  <section class="card logs">
+    <div class="card-head">
+      <h2>Log</h2>
+      <div class="filters">
+        <select id="f-level" aria-label="Log level"><option value="">All levels</option><option>WARNING</option><option>ERROR</option></select>
+        <label class="check"><input type="checkbox" id="follow" checked> Follow</label>
+      </div>
+    </div>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<dialog id="detail">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <div id="detail-body"></div>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

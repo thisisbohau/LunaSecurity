@@ -1,0 +1,50 @@
+# Luna Vision configuration. Copy to config/config.yaml.
+# <HA_HOST>: the machine running the eufy bridge (go2rtc, port 8554) and Mosquitto.
+# Serials: the camera serial numbers (device info in HA).
+
+cameras:
+  entry:
+    name: Entry
+    source: rtsp://<HA_HOST>:8554/<ENTRY_CAMERA_SERIAL>
+    zones: []          # add zones once you've looked at a snapshot, see README
+  garden:
+    name: Garden
+    source: rtsp://<HA_HOST>:8554/<GARDEN_CAMERA_SERIAL>
+    zones: []
+  garage:
+    name: Garage
+    source: rtsp://<HA_HOST>:8554/<GARAGE_CAMERA_SERIAL>
+    zones: []
+  doorbell:
+    name: Doorbell
+    source: rtsp://<HA_HOST>:8554/<DOORBELL_SERIAL>
+    zones: []
+
+mqtt:
+  host: <HA_HOST>
+  port: 1883
+  username: luna_vision
+  # password: set MQTT_PASSWORD in .env instead of here
+  prefix: luna_vision
+  discovery: true
+
+detector:
+  model: yolo11n.pt
+  objects_model: yoloe-11s-seg.pt     # "" turns the package/tool pass off and saves ~0.5 GB RAM
+  object_prompts: [cardboard box, package, parcel, bag, tool, ladder, crowbar]
+  confidence: 0.35
+  keyframes: 5
+
+jobs:
+  duration: 15        # seconds of video per request
+  fps: 4
+  open_timeout: 15    # battery cameras need a few seconds to wake up
+  stop_after_empty: 6 # stop early when nothing has been seen for this long
+
+analysis:
+  stop_seconds: 5
+  loiter_seconds: 30
+  loiter_stationary: 15
+
+retention_days: 14
+# api_token: set one to protect POST requests on the LAN

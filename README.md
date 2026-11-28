@@ -1,4 +1,9 @@
-# Luna Security – Luna Alarm
+# Luna Security
+
+- **Luna Alarm** (`custom_components/luna_alarm`): the alarm system integration, below.
+- **Luna Vision** (`vision/`): the local vision service that analyses camera events. See [vision/README.md](vision/README.md).
+
+## Luna Alarm
 
 Away protection and night watch for Home Assistant, built on eufy cameras (ha-eufy-sdk),
 presence, the front door lock and the building mode helper.
