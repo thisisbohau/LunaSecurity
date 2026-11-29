@@ -28,7 +28,7 @@ from .store import EventStore
 
 _LOGGER = logging.getLogger("luna_vision")
 STATIC = Path(__file__).parent / "static"
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 
 class JobRequest(BaseModel):

@@ -126,6 +126,7 @@ class ClipWriter:
         self.proc = None
         self.frames = 0
         self.failed = False
+        self.closed = False
 
     def _start(self, image: np.ndarray) -> None:
         import shutil
@@ -169,9 +170,11 @@ class ClipWriter:
         """Finish the file; True when a playable clip exists."""
         if self.proc is None:
             return False
+        if self.closed:
+            return not self.failed and self.frames > 0
+        self.closed = True
         try:
-            self.proc.stdin.close()
-            _, err = self.proc.communicate(timeout=30)
+            _, err = self.proc.communicate(timeout=30)  # closes stdin itself (closing it first breaks on 3.12)
             if self.proc.returncode != 0:
                 _LOGGER.warning("Clip encoding failed: %s", (err or b"").decode(errors="replace")[-300:])
                 self.failed = True
@@ -185,7 +188,7 @@ class ClipWriter:
         import contextlib
         import os
 
-        if self.proc and self.proc.poll() is None:
+        if self.proc and not self.closed:
             self.close()
         with contextlib.suppress(OSError):
             os.unlink(self.path)
