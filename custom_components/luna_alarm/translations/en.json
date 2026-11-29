@@ -77,13 +77,15 @@
               "health_entities": "Extra entities to monitor",
               "battery_sensors": "Battery sensors",
               "min_battery": "Minimum battery",
-              "vision_status_entity": "Luna Vision status"
+              "vision_status_entity": "Luna Vision status",
+              "vision_url": "Luna Vision address"
             },
             "data_description": {
               "notify_services": "One per phone, e.g. notify.mobile_app_my_iphone.",
               "health_entities": "Anything else that must be available to arm (e.g. eufy connectivity sensors).",
               "battery_sensors": "Below the minimum counts as a self-check problem.",
-              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check."
+              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check.",
+              "vision_url": "For the security log card, e.g. http://192.0.2.10:8090. Home Assistant fetches snapshots and clips from there, so the card also works away from home."
             }
           }
         }
@@ -170,13 +172,15 @@
               "health_entities": "Extra entities to monitor",
               "battery_sensors": "Battery sensors",
               "min_battery": "Minimum battery",
-              "vision_status_entity": "Luna Vision status"
+              "vision_status_entity": "Luna Vision status",
+              "vision_url": "Luna Vision address"
             },
             "data_description": {
               "notify_services": "One per phone, e.g. notify.mobile_app_my_iphone.",
               "health_entities": "Anything else that must be available to arm (e.g. eufy connectivity sensors).",
               "battery_sensors": "Below the minimum counts as a self-check problem.",
-              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check."
+              "vision_status_entity": "Luna Vision's connectivity sensor. While it's off, camera detections go to a person to check.",
+              "vision_url": "For the security log card, e.g. http://192.0.2.10:8090. Home Assistant fetches snapshots and clips from there, so the card also works away from home."
             }
           },
           "timings": {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "luna_alarm"
+VERSION = "0.3.0"  # keep in step with manifest.json
 STORAGE_VERSION = 1
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"  # formatted with entry_id
 EVENT_JOURNAL = f"{DOMAIN}_event"
@@ -58,6 +59,7 @@ CONF_CAR_HITS = "car_hits"
 CONF_VISION_STATUS = "vision_status_entity"
 CONF_VISION_PREFIX = "vision_prefix"
 CONF_VISION_TIMEOUT = "vision_timeout"
+CONF_VISION_URL = "vision_url"
 
 DEFAULTS: dict[str, object] = {
     CONF_INSIDE_ATTR: "",
@@ -86,6 +88,7 @@ DEFAULTS: dict[str, object] = {
     CONF_VISION_STATUS: "binary_sensor.luna_vision_status",
     CONF_VISION_PREFIX: "luna_vision",
     CONF_VISION_TIMEOUT: 12,
+    CONF_VISION_URL: "",
 }
 
 ACTION_HARMLESS = "LUNA_ALARM_HARMLESS"

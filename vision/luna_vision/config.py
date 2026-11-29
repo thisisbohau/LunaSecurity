@@ -69,6 +69,8 @@ class Settings:
     recognition: RecognitionSettings = field(default_factory=RecognitionSettings)
     data_dir: Path = Path("/data")
     retention_days: int = 14
+    incident_gap: float = 90.0  # events on any camera this close together form one incident
+    clips: bool = True  # annotated MP4 of each event with a person or vehicle
     api_token: str = ""  # optional; required for POST requests when set
     log_lines: int = 1000
 
@@ -101,6 +103,8 @@ def load_settings(path: str | os.PathLike | None = None) -> Settings:
         recognition=RecognitionSettings(**(raw.get("recognition") or {})),
         data_dir=Path(raw.get("data_dir", os.environ.get("LUNA_VISION_DATA", "/data"))),
         retention_days=int(raw.get("retention_days", 14)),
+        clips=bool(raw.get("clips", True)),
+        incident_gap=float(raw.get("incident_gap", 90)),
         api_token=str(raw.get("api_token", os.environ.get("LUNA_VISION_TOKEN", ""))),
         log_lines=int(raw.get("log_lines", 1000)),
     )

@@ -55,6 +55,26 @@ camera and acts on its verdict:
 Window contacts, wake cameras and car watch are not routed through Vision. Turn
 `switch.luna_alarm_vision_verification` off to go back to eufy-only rules.
 
+## Security log card
+
+Luna Alarm ships a dashboard card that lists what the cameras saw, one entry per incident.
+Events from several cameras that happen within 90 seconds of each other become one entry.
+Each entry shows the annotated snapshot, a short title, the time (or the date when older than
+a day) and the level: **Normal**, **Suspicious** or **Danger**. Tap an entry to play the
+annotated clip; incidents with several cameras get one button per camera.
+
+Set **Luna Vision address** in the options (Notifications and self-check), then add:
+
+```yaml
+type: custom:luna-security-log
+title: Event log
+limit: 10
+```
+
+The card is loaded automatically. Home Assistant fetches the list, snapshots and clips from
+Luna Vision and hands the browser short-lived signed links, so it also works in the app away
+from home while Luna Vision itself stays LAN-only.
+
 ## Entities
 
 | Entity | Purpose |

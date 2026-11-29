@@ -21,6 +21,7 @@ from homeassistant.helpers.selector import (
     NumberSelectorMode,
     TextSelector,
     TextSelectorConfig,
+    TextSelectorType,
     TimeSelector,
 )
 
@@ -62,6 +63,7 @@ from .const import (
     CONF_TRIGGER_TIME,
     CONF_VISION_STATUS,
     CONF_VISION_TIMEOUT,
+    CONF_VISION_URL,
     CONF_VISITOR,
     CONF_VISITOR_HITS,
     CONF_WAKE,
@@ -116,6 +118,7 @@ _NOTIFY = {
     CONF_HEALTH_EXTRA: _ents([]),
     CONF_BATTERIES: _ents(["sensor"]),
     CONF_VISION_STATUS: _ents(["binary_sensor"], multiple=False),
+    CONF_VISION_URL: TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
     CONF_MIN_BATTERY: NumberSelector(NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="%", mode=NumberSelectorMode.BOX)),
 }
 _TIMINGS = {

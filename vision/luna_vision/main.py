@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import incidents
 from .config import Settings, load_settings
 from .detector import Detector, UltralyticsDetector
 from .jobs import Job, JobError, JobManager, wait_for
@@ -27,7 +28,7 @@ from .store import EventStore
 
 _LOGGER = logging.getLogger("luna_vision")
 STATIC = Path(__file__).parent / "static"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 
 class JobRequest(BaseModel):
@@ -334,6 +335,34 @@ def create_app(settings: Settings | None = None, detector: Detector | None = Non
             raise HTTPException(404, "No such sample")
         asyncio.get_running_loop().run_in_executor(None, after_people_change, None)
         return {"deleted": True}
+
+    @app.get("/api/events/{event_id}/clip.mp4")
+    def clip(event_id: int) -> FileResponse:
+        path = store.clip_path(event_id)
+        if not path:
+            raise HTTPException(404, "No clip")
+        return FileResponse(path, media_type="video/mp4")
+
+    @app.get("/api/incidents")
+    def list_incidents(limit: int = 20, before: str | None = None) -> dict[str, Any]:
+        limit = max(1, min(limit, 100))
+        page = 300
+        rows = store.relevant(before=before, limit=page)
+        out = incidents.incidents(rows, limit, settings.incident_gap, complete=len(rows) < page)
+        more = len(out) == limit or len(rows) >= page
+        return {"incidents": out, "next": out[-1]["start"] if out and more else None}
+
+    @app.get("/api/incidents/{incident_id}")
+    def get_incident(incident_id: int) -> dict[str, Any]:
+        ev = store.get(incident_id)
+        if not ev:
+            raise HTTPException(404, "No such incident")
+        t = datetime.fromisoformat(ev["ts"])
+        rows = [r for r in store.relevant(before=(t + timedelta(hours=2)).isoformat(), limit=400) if datetime.fromisoformat(r["ts"]) >= t - timedelta(hours=2)]
+        for g in incidents.group(rows, settings.incident_gap):
+            if any(r["id"] == incident_id for r in g):
+                return incidents.build(g)
+        raise HTTPException(404, "No such incident")
 
     @app.get("/api/recent")
     def recent() -> dict[str, Any]:

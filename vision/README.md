@@ -103,6 +103,14 @@ in favour of a delivery. Vision only grades; what happens next is up to the clie
 | `GET /api/events/{id}/snapshot.jpg` | annotated best frame |
 | `GET /api/stream` | server-sent events: status, job, event, log |
 
+## Clips and incidents
+
+Every event with a person or a vehicle keeps an annotated H.264 clip
+(`/api/events/<id>/clip.mp4`, purged with the event; `clips: false` turns this off).
+`/api/incidents` groups events from all cameras that are less than `incident_gap` seconds
+(default 90) apart into one incident with a title, the worst level of its events
+(Normal / Suspicious / Danger) and its events. Luna Alarm's security log card shows these.
+
 ## Recognising people
 
 Open an event in the frontend: every person has up to three crops from the full-resolution

@@ -9,8 +9,9 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+from .const import DOMAIN, VERSION
 from .runtime import LunaAlarmRuntime
+from .vision_web import async_setup_web
 
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
@@ -30,7 +31,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LunaAlarmConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     _register_services(hass)
+    await async_setup_web(hass, VERSION)
     return True
+
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LunaAlarmConfigEntry) -> bool:

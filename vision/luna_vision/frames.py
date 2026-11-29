@@ -113,3 +113,79 @@ def annotate(image: np.ndarray, boxes: list[tuple[tuple[float, float, float, flo
         cv2.rectangle(out, (p1[0], max(0, p1[1] - th - 6)), (p1[0] + tw + 6, p1[1]), colour, -1)
         cv2.putText(out, label, (p1[0] + 3, max(th, p1[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (20, 20, 20), 1, cv2.LINE_AA)
     return out
+
+
+class ClipWriter:
+    """Streams annotated frames into an H.264 MP4 through ffmpeg (browser and iOS friendly)."""
+
+    def __init__(self, path, fps: float, width: int = 960) -> None:
+        self.path = path
+        self.fps = max(1.0, fps)
+        self.width = width
+        self.size: tuple[int, int] | None = None
+        self.proc = None
+        self.frames = 0
+        self.failed = False
+
+    def _start(self, image: np.ndarray) -> None:
+        import shutil
+        import subprocess
+
+        if not shutil.which("ffmpeg"):
+            self.failed = True
+            _LOGGER.info("ffmpeg not found, no clips")
+            return
+        h, w = image.shape[:2]
+        tw = min(self.width, w) // 2 * 2
+        th = int(h * tw / w) // 2 * 2
+        self.size = (tw, th)
+        self.proc = subprocess.Popen(  # noqa: S603 - fixed arguments
+            [
+                "ffmpeg", "-loglevel", "error", "-y",
+                "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{tw}x{th}", "-r", f"{self.fps:g}", "-i", "-",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(self.path),
+            ],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+
+    def add(self, image: np.ndarray) -> None:
+        if self.failed:
+            return
+        if self.proc is None:
+            self._start(image)
+            if self.failed:
+                return
+        if (image.shape[1], image.shape[0]) != self.size:
+            image = cv2.resize(image, self.size, interpolation=cv2.INTER_AREA)
+        try:
+            self.proc.stdin.write(np.ascontiguousarray(image).tobytes())
+            self.frames += 1
+        except (BrokenPipeError, OSError) as err:
+            self.failed = True
+            _LOGGER.warning("Clip encoder stopped: %s", err)
+
+    def close(self) -> bool:
+        """Finish the file; True when a playable clip exists."""
+        if self.proc is None:
+            return False
+        try:
+            self.proc.stdin.close()
+            _, err = self.proc.communicate(timeout=30)
+            if self.proc.returncode != 0:
+                _LOGGER.warning("Clip encoding failed: %s", (err or b"").decode(errors="replace")[-300:])
+                self.failed = True
+        except Exception as e:  # noqa: BLE001
+            self.proc.kill()
+            self.failed = True
+            _LOGGER.warning("Clip encoding failed: %s", e)
+        return not self.failed and self.frames > 0
+
+    def discard(self) -> None:
+        import contextlib
+        import os
+
+        if self.proc and self.proc.poll() is None:
+            self.close()
+        with contextlib.suppress(OSError):
+            os.unlink(self.path)

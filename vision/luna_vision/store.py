@@ -55,6 +55,10 @@ class EventStore:
         self.crops.mkdir(exist_ok=True)
         self.people_dir = data_dir / "people"  # images of labelled samples
         self.people_dir.mkdir(exist_ok=True)
+        self.clips = data_dir / "clips"  # annotated MP4 per event, deleted with the event
+        self.clips.mkdir(exist_ok=True)
+        for leftover in self.clips.glob("tmp_*.mp4"):
+            leftover.unlink(missing_ok=True)
         self._lock = threading.Lock()
         self._db = sqlite3.connect(data_dir / "events.db", check_same_thread=False)
         self._db.row_factory = sqlite3.Row
@@ -136,6 +140,7 @@ class EventStore:
                 if r["snapshot"]:
                     (self.snapshots / r["snapshot"]).unlink(missing_ok=True)
                 shutil.rmtree(self.crops / str(r["id"]), ignore_errors=True)
+                (self.clips / f"{r['id']}.mp4").unlink(missing_ok=True)
             self._db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
             self._db.commit()
         return len(rows)
@@ -144,6 +149,31 @@ class EventStore:
         with self._lock:
             self._db.execute("UPDATE events SET data=?, summary=? WHERE id=?", (json.dumps(data), data.get("summary", ""), event_id))
             self._db.commit()
+
+    # ------------------------------------------------------------------ clips
+
+    def clip_tmp(self, job_id: str) -> Path:
+        return self.clips / f"tmp_{job_id}.mp4"
+
+    def keep_clip(self, job_id: str, event_id: int) -> None:
+        self.clip_tmp(job_id).replace(self.clips / f"{event_id}.mp4")
+
+    def clip_path(self, event_id: int) -> Path | None:
+        path = self.clips / f"{int(event_id)}.mp4"
+        return path if path.exists() else None
+
+    def relevant(self, *, before: str | None = None, limit: int = 300) -> list[dict[str, Any]]:
+        """Events with a person or another tracked thing, newest first (for incidents)."""
+        sql = "SELECT * FROM events WHERE (is_human=1 OR json_extract(data, '$.others') != '{}')"
+        args: list[Any] = []
+        if before:
+            sql += " AND ts < ?"
+            args.append(before)
+        sql += " ORDER BY ts DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            rows = self._db.execute(sql, args).fetchall()
+        return [self._row(r) for r in rows]
 
     # ------------------------------------------------------------------ crops
 

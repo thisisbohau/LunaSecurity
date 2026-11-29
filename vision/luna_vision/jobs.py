@@ -18,7 +18,7 @@ import numpy as np
 from .analysis import assess, build_event
 from .config import Settings
 from .detector import Detector
-from .frames import SourceError, annotate, encode_jpeg, sample
+from .frames import ClipWriter, SourceError, annotate, encode_jpeg, sample
 from .models import ObjectSighting, Observation, Track
 from .people import local_day
 from .recognition import CropBank
@@ -228,6 +228,7 @@ class JobManager:
         next_check = 0.0
         rc = cfg.recognition
         bank = CropBank(per_track=rc.crops_per_track, gap=rc.crop_gap, height=rc.crop_height)
+        clip = ClipWriter(self.store.clip_tmp(job.id), fps=job.fps) if cfg.clips else None
 
         _LOGGER.info("Analysing %s (%s)", job.camera_name, job.mode)
         for frame in sample(
@@ -255,7 +256,10 @@ class JobManager:
             drawn = [(b.box, f"{b.label} #{b.track_id}", PERSON_COLOUR if b.label == "person" else OTHER_COLOUR) for b in found]
             if score > best_score:
                 best_score, best = score, (t, image, drawn)
-            self.live_frame = encode_jpeg(annotate(image, drawn), quality=70)
+            shown = annotate(image, drawn)
+            self.live_frame = encode_jpeg(shown, quality=70)
+            if clip is not None:
+                clip.add(shown)
             job.frames += 1
             job.elapsed = round(t, 1)
             job.people_now = len(people)
@@ -317,6 +321,14 @@ class JobManager:
         job.event_id = self.store.add(event, client=job.client, request_id=job.request_id, snapshot=snapshot)
         if crops:
             self.store.save_crops(job.event_id, crops)
+        if clip is not None:
+            relevant = event["is_human"] or bool(event["others"])
+            if relevant and clip.close():
+                self.store.keep_clip(job.id, job.event_id)
+                event["clip"] = True
+                self.store.update_data(job.event_id, clip=True)
+            else:
+                clip.discard()
         event["id"] = job.event_id
         job.summary = event["summary"]
         job.verdict = event["verdict"]

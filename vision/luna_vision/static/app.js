@@ -174,7 +174,7 @@ async function openEvent(id) {
   const rows = (d.tracks || []).map((t) => `<tr><td>#${t.track_id} ${esc(t.label)}</td><td>${t.duration} s</td><td>${t.longest_stop} s</td>
     <td>${esc(Object.keys(t.zones || {}).join(", "))}</td><td>${esc((t.actions || []).join(", "))}</td></tr>`).join("");
   $("detail-body").innerHTML = `<h2>${esc(d.camera)} · ${time(d.started)}</h2>
-    ${ev.snapshot ? `<img src="/api/events/${id}/snapshot.jpg" alt="">` : ""}
+    ${d.clip ? `<video src="/api/events/${id}/clip.mp4" controls playsinline muted autoplay loop poster="/api/events/${id}/snapshot.jpg"></video>` : ev.snapshot ? `<img src="/api/events/${id}/snapshot.jpg" alt="">` : ""}
     <p>${esc(d.summary)}</p>${d.description ? `<p class="muted">${esc(d.description)}</p>` : ""}
     ${persons.length ? `<h2>People in this event</h2><div class="persons">${persons.map((t) => personBlock(id, t)).join("")}</div>` : ""}
     <table><thead><tr><th>Track</th><th>In view</th><th>Longest stop</th><th>Zones</th><th>Actions</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No tracks</td></tr>`}</tbody></table>

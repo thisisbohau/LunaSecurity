@@ -76,6 +76,7 @@ pre#log { margin: 0; max-height: 320px; overflow: auto; font: 12px/1.55 var(--mo
 dialog { background: #15161a; color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); max-width: min(900px, 94vw); width: 100%; padding: 16px 18px; }
 dialog::backdrop { background: rgba(0,0,0,0.6); }
 dialog .close { position: absolute; right: 12px; top: 8px; background: none; color: var(--muted); font-size: 22px; padding: 0 6px; }
+dialog video { width: 100%; border-radius: 10px; margin: 8px 0; background: #08090b; }
 dialog img { width: 100%; border-radius: 10px; margin: 8px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }

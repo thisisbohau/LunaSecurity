@@ -1,12 +1,24 @@
 {
   "domain": "luna_alarm",
   "name": "Luna Alarm",
-  "after_dependencies": ["mobile_app", "person", "sun", "scene", "mqtt"],
-  "codeowners": ["@thisisbohau"],
+  "after_dependencies": [
+    "mobile_app",
+    "person",
+    "sun",
+    "scene",
+    "mqtt",
+    "frontend"
+  ],
+  "codeowners": [
+    "@thisisbohau"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/thisisbohau/LunaSecurity",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/thisisbohau/LunaSecurity/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0",
+  "dependencies": [
+    "http"
+  ]
 }
