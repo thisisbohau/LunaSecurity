@@ -109,7 +109,12 @@ Every event with a person or a vehicle keeps an annotated H.264 clip
 (`/api/events/<id>/clip.mp4`, purged with the event; `clips: false` turns this off).
 `/api/incidents` groups events from all cameras that are less than `incident_gap` seconds
 (default 90) apart into one incident with a title, the worst level of its events
-(Normal / Suspicious / Danger) and its events. Luna Alarm's security log card shows these.
+(Normal / Suspicious / Danger) and its events.
+
+When a request says what the camera reported (`context: {expect: person}`, or any request from
+Luna Alarm) and Luna Vision sees nobody, the event is kept with its clip and shows up as
+**Not confirmed**, with how many frames arrived and how late the first one came. This never
+changes the verdict; it is there to find out whether people were missed or already gone. Luna Alarm's security log card shows these.
 
 ## Recognising people
 

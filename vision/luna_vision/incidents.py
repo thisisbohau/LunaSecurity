@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 LEVEL_RANK = {"none": 0, "info": 1, "suspicious": 2, "alarm": 3}
-LEVEL_LABEL = {"none": "Normal", "info": "Normal", "suspicious": "Suspicious", "alarm": "Danger"}
+LEVEL_LABEL = {"none": "Normal", "info": "Normal", "suspicious": "Suspicious", "alarm": "Danger", "unconfirmed": "Not confirmed"}
 
 _WHAT = [  # first matching action wins, most telling first
     ("placed:package", "left a package"),
@@ -67,6 +67,8 @@ def title(events: list[dict[str, Any]]) -> str:
     cameras = list(dict.fromkeys(ev["camera"] for ev in events))
     where = "at " + _join(cameras)
     names, people = _names(events)
+    if people == 0 and all(ev["data"].get("unconfirmed") for ev in events):
+        return f"Camera reported a person {where}, not confirmed"
     if people == 0:
         others: dict[str, int] = {}
         for ev in events:
@@ -106,6 +108,8 @@ def build(events: list[dict[str, Any]]) -> dict[str, Any]:
 
     main = max(events, key=rank)
     level = (main["data"].get("verdict") or {}).get("level", "none")
+    if all(ev["data"].get("unconfirmed") for ev in events):
+        level = "unconfirmed"
     reasons: list[str] = []
     for ev in events:
         for r in (ev["data"].get("verdict") or {}).get("reasons", []):
@@ -138,6 +142,8 @@ def build(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "level": (ev["data"].get("verdict") or {}).get("level", "none"),
                 "snapshot": bool(ev.get("snapshot")),
                 "clip": bool(ev["data"].get("clip")),
+                "unconfirmed": bool(ev["data"].get("unconfirmed")),
+                "first_frame_after": ev["data"].get("first_frame_after"),
             }
             for ev in events
         ],

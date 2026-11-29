@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "luna_alarm"
-VERSION = "0.3.1"  # keep in step with manifest.json
+VERSION = "0.3.2"  # keep in step with manifest.json
 STORAGE_VERSION = 1
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"  # formatted with entry_id
 EVENT_JOURNAL = f"{DOMAIN}_event"

@@ -74,3 +74,31 @@ def test_api_incidents_and_clip(tmp_path):
         assert inc["title"].startswith("Unknown person") and inc["level_label"] == "Normal"
         assert c.get(f"/api/incidents/{second['id']}").json()["id"] == first["id"]
         assert c.get("/api/incidents/999").status_code == 404
+
+
+class NobodyDetector(FakeDetector):
+    def track(self, image):
+        self.n += 1
+        return []
+
+    def objects(self, image):
+        return []
+
+
+def test_unconfirmed_camera_report_keeps_a_clip(tmp_path):
+    with TestClient(create_app(_settings(tmp_path), detector=NobodyDetector(), recognizer=FakeRecognizer())) as c:
+        quiet = c.post("/api/jobs?wait=true", json={"camera": "entry", "client": "frontend"}).json()["event"]
+        assert not quiet["unconfirmed"] and not quiet.get("clip")  # nobody asked to expect anyone: stays hidden
+
+        ev = c.post("/api/jobs?wait=true", json={"camera": "entry", "client": "ha", "context": {"expect": "person"}}).json()["event"]
+        assert ev["unconfirmed"] and ev["clip"] and ev["frames"] > 0 and ev["first_frame_after"] is not None
+        assert "reported a person, Luna Vision saw nobody" in ev["summary"]
+        assert ev["verdict"]["level"] == "none"  # never raises or lowers anything for the alarm
+
+        alarm = c.post("/api/jobs?wait=true", json={"camera": "entry", "client": "luna_alarm"}).json()["event"]
+        assert alarm["unconfirmed"]  # Luna Alarm only asks after a camera detection
+
+        inc = c.get("/api/incidents").json()["incidents"]
+        assert len(inc) == 1 and inc[0]["level"] == "unconfirmed" and inc[0]["level_label"] == "Not confirmed"
+        assert inc[0]["title"] == "Camera reported a person at Haustür, not confirmed"
+        assert [e["id"] for e in inc[0]["events"]] == [ev["id"], alarm["id"]]

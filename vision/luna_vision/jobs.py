@@ -219,6 +219,8 @@ class JobManager:
         sightings: list[ObjectSighting] = []
         kept: list[tuple[float, np.ndarray, int, float]] = []  # t, image, people, largest person area
         last_seen = 0.0
+        started_wall = time.monotonic()
+        first_frame_after: float | None = None
         best: tuple[float, np.ndarray, list] | None = None
         best_score = -1.0
         t = 0.0
@@ -239,6 +241,8 @@ class JobManager:
             should_stop=lambda: job.cancel or self._stop.is_set(),
         ):
             t = frame.t
+            if first_frame_after is None:
+                first_frame_after = round(time.monotonic() - started_wall, 1)  # how late the camera stream delivers
             image = _shrink(frame.image)
             found = self.detector.track(image)
             people = [b for b in found if b.label == "person"]
@@ -312,6 +316,14 @@ class JobManager:
         event["camera_id"] = job.camera
         event["job_id"] = job.id
         event["mode"] = job.mode
+        event["frames"] = len(kept)
+        event["first_frame_after"] = first_frame_after
+        # a camera (eufy) reported someone but nobody was seen: keep it visible so it can be checked
+        expected = str(job.context.get("expect") or ("person" if job.client == "luna_alarm" else ""))
+        event["unconfirmed"] = bool(expected) and not event["is_human"]
+        if event["unconfirmed"]:
+            late = f", first picture after {first_frame_after:.1f} s" if first_frame_after is not None else ", no picture"
+            event["summary"] = f"{result.camera}: the camera reported a {expected}, Luna Vision saw nobody ({len(kept)} frames{late})."
 
         snapshot = None
         if best is not None:
@@ -322,7 +334,7 @@ class JobManager:
         if crops:
             self.store.save_crops(job.event_id, crops)
         if clip is not None:
-            relevant = event["is_human"] or bool(event["others"])
+            relevant = event["is_human"] or bool(event["others"]) or event["unconfirmed"]
             if relevant and clip.close():
                 self.store.keep_clip(job.id, job.event_id)
                 event["clip"] = True

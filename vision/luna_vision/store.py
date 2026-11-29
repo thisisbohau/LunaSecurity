@@ -164,7 +164,7 @@ class EventStore:
 
     def relevant(self, *, before: str | None = None, limit: int = 300) -> list[dict[str, Any]]:
         """Events with a person or another tracked thing, newest first (for incidents)."""
-        sql = "SELECT * FROM events WHERE (is_human=1 OR json_extract(data, '$.others') != '{}')"
+        sql = "SELECT * FROM events WHERE (is_human=1 OR json_extract(data, '$.others') != '{}' OR json_extract(data, '$.unconfirmed') = 1)"
         args: list[Any] = []
         if before:
             sql += " AND ts < ?"

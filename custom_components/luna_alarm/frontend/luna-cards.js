@@ -12,6 +12,7 @@ const LEVELS = {
   info: { label: "Normal", cls: "normal" },
   suspicious: { label: "Suspicious", cls: "suspicious" },
   alarm: { label: "Danger", cls: "danger" },
+  unconfirmed: { label: "Not confirmed", cls: "unconfirmed" },
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -181,6 +182,7 @@ li.open { background: var(--secondary-background-color, rgba(127,127,127,.08)); 
 .lvl { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
 .lvl.normal { color: var(--success-color, #43a047); background: color-mix(in srgb, var(--success-color, #43a047) 14%, transparent); }
 .lvl.suspicious { color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent); }
+.lvl.unconfirmed { color: var(--secondary-text-color); background: rgba(127,127,127,.16); }
 .lvl.danger { color: var(--error-color, #db4437); background: color-mix(in srgb, var(--error-color, #db4437) 18%, transparent); }
 li.open .title { -webkit-line-clamp: unset; }
 .detail { padding: 0 8px 10px; }
