@@ -24,8 +24,8 @@ from .const import CONF_VISION_URL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-CARD_URL = "/luna_alarm_static/luna-security-log.js"
-CARD_FILE = Path(__file__).parent / "frontend" / "luna-security-log.js"
+CARD_URL = "/luna_alarm_static/luna-cards.js"
+CARD_FILE = Path(__file__).parent / "frontend" / "luna-cards.js"
 MEDIA = {"snapshot.jpg": "snapshot.jpg", "clip.mp4": "clip.mp4"}
 SIGN_FOR = timedelta(hours=2)
 _FLAG = f"{DOMAIN}_web"
@@ -46,6 +46,7 @@ async def async_setup_web(hass: HomeAssistant, version: str) -> None:
     hass.data[_FLAG] = True
     hass.http.register_view(IncidentsView())
     hass.http.register_view(MediaView())
+    hass.http.register_view(JournalView())
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(CARD_FILE), False)])
     if "frontend" not in hass.config.components:
         return
@@ -117,3 +118,21 @@ class MediaView(HomeAssistantView):
                 await out.write(chunk)
             await out.write_eof()
             return out
+
+
+class JournalView(HomeAssistantView):
+    """The alarm journal for the alarm card's log dialog, newest first."""
+
+    url = f"/api/{DOMAIN}/journal"
+    name = f"api:{DOMAIN}:journal"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        limit = max(1, min(int(request.query.get("limit", "200")), 1000))
+        entries: list[dict[str, Any]] = []
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            runtime = getattr(entry, "runtime_data", None)
+            entries += list(getattr(runtime, "journal", []))
+        entries.sort(key=lambda e: e.get("ts", ""), reverse=True)
+        return self.json([{"ts": e.get("ts"), "kind": e.get("kind"), "message": e.get("message")} for e in entries[:limit]])

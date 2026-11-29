@@ -56,6 +56,16 @@ class LunaAlarmPanel(LunaAlarmEntity, AlarmControlPanelEntity):
             "wake_until": e.wake_until.isoformat() if e.wake_until else None,
             "alarm_reason": e.alarm_reason or None,
             "self_check_failing": list(self.runtime.failing),
+            # for the alarm card: what happens next
+            "master": e.mode.value != "disabled",
+            "auto_away": e.config.auto_away,
+            "auto_night": e.config.auto_night,
+            "vision": e.config.vision,
+            "night_end": e.config.night_end.strftime("%H:%M"),
+            "arming_until": e.arming_until.isoformat() if e.arming_until else None,
+            "pending_until": e.pending_until.isoformat() if e.pending_until else None,
+            "anyone_home": e.anyone_home,
+            "is_night": e.is_night,
         }
 
     def _who(self) -> str:

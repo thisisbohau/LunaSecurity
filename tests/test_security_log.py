@@ -51,8 +51,18 @@ async def test_incidents_are_proxied_with_signed_media(hass: HomeAssistant, hass
     assert clip.status == 200 and (await clip.read())[4:8] == b"ftyp"
     assert clip.headers["Content-Type"] == "video/mp4"
 
-    card = await anon.get("/luna_alarm_static/luna-security-log.js")
-    assert card.status == 200 and "luna-security-log" in await card.text()
+    card = await anon.get("/luna_alarm_static/luna-cards.js")
+    text = await card.text()
+    assert card.status == 200 and all(t in text for t in ("luna-security-log", "luna-camera-card", "luna-alarm-card"))
+
+
+async def test_journal_and_planning_attributes(hass: HomeAssistant, hass_client):
+    await _setup(hass)
+    entries = await (await (await hass_client()).get("/api/luna_alarm/journal?limit=5")).json()
+    assert entries and entries[0]["message"] == "Luna Alarm started"
+    attrs = hass.states.get("alarm_control_panel.luna_alarm").attributes
+    assert attrs["master"] is True and attrs["auto_away"] is True and attrs["night_end"] == "06:30"
+    assert "arming_until" in attrs and "anyone_home" in attrs
 
 
 async def test_without_address_the_card_says_so(hass: HomeAssistant, hass_client):

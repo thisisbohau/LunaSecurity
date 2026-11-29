@@ -71,7 +71,18 @@ title: Event log
 limit: 10
 ```
 
-The card is loaded automatically. Home Assistant fetches the list, snapshots and clips from
+Add `hours: 24` to only show the last day. Two more cards come with it:
+
+```yaml
+type: custom:luna-alarm-card      # state, arm/disarm, what happens next, automations, pause, journal
+---
+type: custom:luna-camera-card     # compact camera tile: last event picture, status, battery or Wi-Fi
+prefix: front_door                # eufy entity prefix
+name: Eingang
+wired: true
+```
+
+The cards are loaded automatically. Home Assistant fetches the list, snapshots and clips from
 Luna Vision and hands the browser short-lived signed links, so it also works in the app away
 from home while Luna Vision itself stays LAN-only.
 
