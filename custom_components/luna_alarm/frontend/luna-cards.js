@@ -302,7 +302,10 @@ class LunaCameraCard extends HTMLElement {
     } else evt.innerHTML = "";
 
     sr.querySelector(".name").textContent = c.name || this._st("camera", "")?.attributes.friendly_name || c.prefix;
-    const off = online && online.state !== "on";
+    // Offline only on a real "off" from the connectivity sensor, or when the camera itself is
+    // unavailable. A connectivity sensor the integration no longer provides ("unavailable",
+    // e.g. ha-eufy-sdk 0.8.0, issues #217/#222) is no proof that the camera is offline.
+    const off = online?.state === "off" || this._st("camera", "")?.state === "unavailable";
     const status = off ? ["Offline", "Offline", "off"] : ringing ? ["Klingelt", "Ringing", "ring"] : moving ? ["Bewegung", "Motion", "move"] : ["Online", "Online", "on"];
     sr.querySelector(".state").className = `state ${status[2]}`;
     sr.querySelector(".lbl").textContent = de ? status[0] : status[1];
